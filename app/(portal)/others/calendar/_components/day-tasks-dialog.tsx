@@ -60,7 +60,8 @@ export function DayTasksDialog({
           )}
           {rows.map(({ task, isDue }) => {
             const color = colorFor(task.color);
-            const canEdit = editableCalendarIds.has(task.calendarId);
+            // Greyed-out events (assigned only to other people) are view-only, even on calendars I edit.
+            const canEdit = editableCalendarIds.has(task.calendarId) && !isUninvolved(task, me);
             // Ping: any event with assignees other than me, except Leave / International / Shared with me.
             const pingable =
               task.calendarId !== HOLIDAYS_CALENDAR_ID &&

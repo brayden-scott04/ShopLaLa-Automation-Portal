@@ -85,11 +85,17 @@ export const HOLIDAYS_CALENDAR_ID = "international-holidays";
 export const HOLIDAYS_CALENDAR_NAME = "International Calendar";
 
 /**
- * True when a task has assignees and `me` isn't one of them — the calendar shows these greyed out
- * ("doesn't involve me"). Tasks with no assignees are for the whole calendar, so they never dim.
+ * True when a task has assignees and `me` is neither one of them nor its creator — the calendar
+ * shows these greyed out ("doesn't involve me") and they are **view-only**, even for calendar
+ * editors, so nobody edits or deletes someone else's event by accident (`requireTaskEditAccess`
+ * enforces the same rule on the server). Tasks with no assignees are for the whole calendar, so
+ * they never dim and stay editable by every editor.
  */
-export function isUninvolved(task: { assignees: string[] }, me: string | null | undefined): boolean {
-  return !!me && task.assignees.length > 0 && !task.assignees.includes(me);
+export function isUninvolved(
+  task: { assignees: string[]; createdBy?: string | null },
+  me: string | null | undefined
+): boolean {
+  return !!me && task.assignees.length > 0 && !task.assignees.includes(me) && task.createdBy !== me;
 }
 
 /** Classes applied to a task chip/card that doesn't involve the viewer. */

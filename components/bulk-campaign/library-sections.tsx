@@ -4,6 +4,7 @@
 // both read and write the same bulk_campaign_* brand / video / keyword tables.
 
 import { useState } from "react";
+import { Search, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -523,6 +524,7 @@ export function KeywordGarageSection({
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<KeywordTheme | null>(null);
+  const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pendingBulkDelete, setPendingBulkDelete] = useState<{
     ids: string[];
@@ -548,8 +550,37 @@ export function KeywordGarageSection({
     });
   }
 
+  function brandName(id: string | null) {
+    if (id === null) return "All brands";
+    return brands.find((b) => b.id === id)?.name ?? "Unknown brand";
+  }
+
+  // Search matches the theme name, its brand, and every keyword / negative keyword inside it.
+  const q = query.trim().toLowerCase();
+  const results = themes
+    .map((t) => {
+      if (!q) return { theme: t, keywordHit: null as string | null };
+      if (t.name.toLowerCase().includes(q) || brandName(t.brand_id).toLowerCase().includes(q)) {
+        return { theme: t, keywordHit: null };
+      }
+      const lines = (list: string) => list.split(/\r?\n/).map((k) => k.trim()).filter(Boolean);
+      const kw = lines(t.keywords).find((k) => k.toLowerCase().includes(q));
+      if (kw) return { theme: t, keywordHit: kw };
+      const neg = lines(t.negative_keywords).find((k) => k.toLowerCase().includes(q));
+      if (neg) return { theme: t, keywordHit: `${neg} (negative)` };
+      return null;
+    })
+    .filter((r): r is { theme: KeywordTheme; keywordHit: string | null } => r !== null);
+  const visibleIds = results.map((r) => r.theme.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+
   function toggleSelectAll() {
-    setSelected((prev) => (prev.size === themes.length ? new Set() : new Set(themes.map((t) => t.id))));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) visibleIds.forEach((id) => next.delete(id));
+      else visibleIds.forEach((id) => next.add(id));
+      return next;
+    });
   }
 
   function openAdd() {
@@ -614,11 +645,6 @@ export function KeywordGarageSection({
     onChanged();
   }
 
-  function brandName(id: string | null) {
-    if (id === null) return "All brands";
-    return brands.find((b) => b.id === id)?.name ?? "Unknown brand";
-  }
-
   return (
     <Card>
       <CardHeader className="grid-cols-1! sm:grid-cols-[1fr_auto]!">
@@ -654,19 +680,50 @@ export function KeywordGarageSection({
           <p className="text-sm text-muted-foreground">No keyword themes yet.</p>
         ) : (
           <div className="space-y-2">
-            <label className="flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground">
-              <Checkbox checked={selected.size === themes.length} onCheckedChange={toggleSelectAll} />
-              Select all
-            </label>
-            {themes.map((t) => (
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search themes, brands or keywords…"
+                aria-label="Search keyword themes"
+                className="h-9 pr-8 pl-8"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
+            {results.length === 0 ? (
+              <p className="px-3 py-2 text-sm text-muted-foreground">No themes match &ldquo;{query.trim()}&rdquo;.</p>
+            ) : (
+              <label className="flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground">
+                <Checkbox checked={allVisibleSelected} onCheckedChange={toggleSelectAll} />
+                {q ? `Select all ${results.length} shown` : "Select all"}
+              </label>
+            )}
+            {results.map(({ theme: t, keywordHit }) => (
               <div
                 key={t.id}
                 className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-sm"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <Checkbox checked={selected.has(t.id)} onCheckedChange={() => toggleSelected(t.id)} />
-                  <span className="truncate font-medium">{t.name}</span>
-                  <Badge variant="outline">{brandName(t.brand_id)}</Badge>
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate font-medium">{t.name}</span>
+                      <Badge variant="outline">{brandName(t.brand_id)}</Badge>
+                    </div>
+                    {keywordHit && (
+                      <div className="truncate text-xs text-muted-foreground">Keyword: {keywordHit}</div>
+                    )}
+                  </div>
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <Button variant="ghost" size="xs" onClick={() => openEdit(t)}>

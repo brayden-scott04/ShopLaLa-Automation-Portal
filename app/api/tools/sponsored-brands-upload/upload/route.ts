@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { SPONSORED_BRANDS_UPLOAD_ENABLED } from "@/lib/features";
 import { getSession } from "@/lib/session";
 import { getMyPermissions } from "@/lib/permissions";
 import { isAllowed } from "@/lib/roles";
@@ -25,6 +26,7 @@ function budgetFor(bid: number): number {
 }
 
 export async function POST(req: NextRequest) {
+  if (!SPONSORED_BRANDS_UPLOAD_ENABLED) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 

@@ -490,6 +490,11 @@ A task is one `calendar_tasks` row; recurring ones are expanded client-side by `
   `is_deleted` hides that day. Null `title`/`notes` inherit from the series (`notes = ''` clears them);
   `start_time`/`end_time` only apply when `time_overridden` is true, so null can mean all-day.
   `updateOccurrence` / `resetOccurrence` / `deleteOccurrences` in `lib/actions/calendar.ts` own the writes.
+- **Uninvolved = view-only**: an event with assignees is greyed out for anyone who is neither an
+  assignee nor its creator (`isUninvolved()` in `lib/calendar-constants.ts`), and for them it is
+  read-only even on a calendar they edit: clicking it opens the day list with no pencil/trash, and
+  `requireTaskEditAccess()` refuses `updateTask` / `deleteTask` / the occurrence actions. Events with
+  no assignees stay editable by every calendar editor.
 - **Edit scope**: opening an occurrence of a repeating task defaults to "this day only" (title, notes and
   times); ticking "Apply to all occurrences" edits the series row via `updateTask`.
 - **Delete scope**: every delete goes through `DeleteScopeDialog`. Repeating tasks offer this occurrence
@@ -781,7 +786,7 @@ also feeds the dashboard's "Your access" grid, the Manage Users access editor, t
 |---|---|
 | Dashboard (`dashboard` / `/dashboard`) | Goal vs Performance\*, Profit Analytics |
 | Supply Chain (`supplyChain` / `/supply-chain`) | Partners, Sourcing\*, Orders\*, Shipments\*, Automations\* |
-| Market Ops (`marketOps` / `/market-ops`) | Products, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Sponsored Brands Upload, Ads Bulk Generator, FBA Fee Tracker, Trends |
+| Market Ops (`marketOps` / `/market-ops`) | Products, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
 | Visual (`visual` / `/visual`) | Listing Score\* |
 | Others (`others` / `/others`) | Calendar, Finance\*, Tasks, Company Inbox |
 

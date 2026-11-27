@@ -30,6 +30,7 @@ import {
   weekLabel,
 } from "@/lib/calendar-date-utils";
 import { expandTask } from "@/lib/calendar-recurrence";
+import { isUninvolved } from "@/lib/calendar-constants";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { UpcomingPanel } from "./_components/upcoming-panel";
@@ -293,9 +294,11 @@ export default function CalendarPage({
 
   const dayActiveTasks = dayDialogDate ? activeByDate.get(dayDialogDate) ?? [] : [];
 
-  // Tasks you can't edit (view-only calendars, Shared with me) open the read-only day list instead.
+  // Tasks you can't edit (view-only calendars, Shared with me, greyed-out events assigned only to
+  // other people) open the read-only day list instead.
   function openTask(task: CalendarTask) {
-    if (editableCalendarIds.has(task.calendarId)) setTaskForm({ open: true, task, date: task.eventDate });
+    if (editableCalendarIds.has(task.calendarId) && !isUninvolved(task, me))
+      setTaskForm({ open: true, task, date: task.eventDate });
     else setDayDialogDate(task.occurrenceDate ?? task.eventDate);
   }
 

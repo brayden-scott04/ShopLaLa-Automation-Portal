@@ -24,6 +24,7 @@ import {
   Workflow,
 } from "lucide-react";
 import type { Section } from "@/lib/roles";
+import { SPONSORED_BRANDS_UPLOAD_ENABLED } from "@/lib/features";
 
 /**
  * Single source of truth for the portal's navigation (sidebar, dashboard
@@ -304,7 +305,8 @@ export const NAV_GROUPS: NavGroup[] = [
       newProductLaunchWorkflow,
       ppcTopUp,
       priceChangePlans,
-      bulkCampaignUpload,
+      // Retired: listed only while SPONSORED_BRANDS_UPLOAD_ENABLED is on (lib/features.ts).
+      ...(SPONSORED_BRANDS_UPLOAD_ENABLED ? [bulkCampaignUpload] : []),
       adsBulkGenerator,
       fbaFeeTracker,
       trends,

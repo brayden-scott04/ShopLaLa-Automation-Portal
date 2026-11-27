@@ -16,6 +16,7 @@ import {
   HOLIDAYS_CALENDAR_ID,
   HOLIDAYS_CALENDAR_NAME,
   fixedColorForCalendar,
+  isUninvolved,
 } from "@/lib/calendar-constants";
 import { getHolidayTasks } from "@/lib/holidays";
 import { addDays, diffDays } from "@/lib/calendar-date-utils";
@@ -212,6 +213,27 @@ async function requireEditorAccess(
   const access = await requireCalendarAccess(client, calendarId, username);
   if ("error" in access) return access;
   if (access.role === "viewer") return { error: "You only have view access to this calendar" };
+  return access;
+}
+
+/**
+ * Editor access to the task's calendar **and** being involved in the task: a task with assignees
+ * can only be changed by them or its creator (see `isUninvolved`). Everyone else sees it greyed
+ * out and read-only.
+ */
+async function requireTaskEditAccess(
+  client: SupabaseServerClient,
+  task: { id: string; calendar_id: string; created_by: string },
+  username: string
+): Promise<AccessResult> {
+  const access = await requireEditorAccess(client, task.calendar_id, username);
+  if ("error" in access) return access;
+  if (task.created_by !== username) {
+    const assignees = (await loadAssignees(client, [task.id])).get(task.id) ?? [];
+    if (isUninvolved({ assignees, createdBy: task.created_by }, username)) {
+      return { error: "You're not assigned to this, so you can only view it" };
+    }
+  }
   return access;
 }
 
@@ -1042,7 +1064,7 @@ export async function updateTask(
   if (fetchError) return { data: null, error: fetchError.message };
   if (!existing) return { data: null, error: "Task not found" };
 
-  const access = await requireEditorAccess(client, existing.calendar_id, session.username);
+  const access = await requireTaskEditAccess(client, existing, session.username);
   if ("error" in access) return { data: null, error: access.error };
 
   // Who was on it before the save, so the notification can tell added / removed / still-on apart.
@@ -1308,7 +1330,7 @@ export async function deleteTask(
   if (fetchError) return { data: null, error: fetchError.message };
   if (!existing) return { data: null, error: "Task not found" };
 
-  const access = await requireEditorAccess(client, existing.calendar_id, session.username);
+  const access = await requireTaskEditAccess(client, { ...existing, id: taskId }, session.username);
   if ("error" in access) return { data: null, error: access.error };
 
   // Read before the delete: the assignee/share rows cascade away with it.
@@ -1349,7 +1371,7 @@ async function loadOccurrenceTarget(
   if (!row) return { error: "Task not found" } as const;
   if (!row.repeat_freq) return { error: "This task doesn't repeat" } as const;
 
-  const access = await requireEditorAccess(client, row.calendar_id, username);
+  const access = await requireTaskEditAccess(client, row, username);
   if ("error" in access) return { error: access.error } as const;
 
   const series = toCalendarTask(row, "", []);
