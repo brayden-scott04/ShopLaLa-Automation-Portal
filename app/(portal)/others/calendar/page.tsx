@@ -34,6 +34,7 @@ import { isUninvolved } from "@/lib/calendar-constants";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { UpcomingPanel } from "./_components/upcoming-panel";
+import { useCanEdit } from "@/components/item-access";
 import { CalendarSidebar } from "./_components/calendar-sidebar";
 import { MonthGrid } from "./_components/month-grid";
 import { WeekView } from "./_components/week-view";
@@ -101,6 +102,7 @@ export default function CalendarPage({
     setView(next);
   }
 
+  const canEditPage = useCanEdit();
   const [calendars, setCalendars] = useState<CalendarSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectionReady, setSelectionReady] = useState(false);
@@ -251,8 +253,11 @@ export default function CalendarPage({
           ? formatDayLabel(anchor)
           : String(year);
 
+  // View-only access to the Calendar page makes every calendar read-only, whatever its own roles say.
   const editableCalendarIds = new Set(
-    calendars.filter((c) => c.myRole === "owner" || c.myRole === "editor").map((c) => c.id)
+    canEditPage
+      ? calendars.filter((c) => c.myRole === "owner" || c.myRole === "editor").map((c) => c.id)
+      : []
   );
   const editableCalendars = calendars.filter((c) => editableCalendarIds.has(c.id));
 

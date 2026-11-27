@@ -41,6 +41,7 @@ import {
   setPartnerField,
   type Partner,
 } from "@/lib/actions/partners";
+import { useCanEdit } from "@/components/item-access";
 import {
   FACTORY_FIELDS,
   FORWARDER_FIELDS,
@@ -204,6 +205,7 @@ function PartnerGrid({
   onCellSaved: (id: string, key: string, value: string) => void;
 }) {
   const router = useRouter();
+  const canEdit = useCanEdit();
   const [nameDialog, setNameDialog] = useState<{ mode: "add" } | { mode: "rename"; partner: Partner } | null>(null);
   const [toDelete, setToDelete] = useState<Partner | null>(null);
   const [busy, setBusy] = useState(false);
@@ -260,6 +262,7 @@ function PartnerGrid({
                     ) : (
                       <span className="truncate text-base font-semibold">{p.short_name}</span>
                     )}
+                    {(canEdit || kind === "factory") && (
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         aria-label={`Actions for ${p.short_name}`}
@@ -274,9 +277,11 @@ function PartnerGrid({
                               <Tags />
                               View prices
                             </DropdownMenuItem>
-                            <DropdownMenuSeparator />
+                            {canEdit && <DropdownMenuSeparator />}
                           </>
                         )}
+                        {canEdit && (
+                        <>
                         <DropdownMenuItem onClick={() => setNameDialog({ mode: "rename", partner: p })}>
                           <Pencil />
                           Rename
@@ -297,12 +302,16 @@ function PartnerGrid({
                           <Trash2 />
                           Delete
                         </DropdownMenuItem>
+                        </>
+                        )}
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    )}
                   </div>
                 </th>
               ))}
               <th className="border-b border-border px-2 py-1.5">
+                {canEdit && (
                 <button
                   onClick={() => setNameDialog({ mode: "add" })}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-medium whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -310,6 +319,7 @@ function PartnerGrid({
                   <Plus className="size-4" />
                   Add {singular}
                 </button>
+                )}
               </th>
             </tr>
           </thead>
@@ -334,6 +344,7 @@ function PartnerGrid({
                     <td key={p.id} className="border-r border-b border-border p-0 align-top">
                       <EditableCell
                         value={p.fields[row.key] ?? ""}
+                        readOnly={!canEdit}
                         onSave={(v) => saveCell(p, row.key, v)}
                       />
                     </td>
@@ -373,7 +384,15 @@ function PartnerGrid({
   );
 }
 
-function EditableCell({ value, onSave }: { value: string; onSave: (value: string) => void }) {
+function EditableCell({
+  value,
+  readOnly,
+  onSave,
+}: {
+  value: string;
+  readOnly?: boolean;
+  onSave: (value: string) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -393,6 +412,14 @@ function EditableCell({ value, onSave }: { value: string; onSave: (value: string
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [draft, editing]);
+
+  if (readOnly) {
+    return (
+      <div className="min-h-8 w-full px-2.5 py-1.5 whitespace-pre-wrap">
+        {value || <span className="text-muted-foreground/40">—</span>}
+      </div>
+    );
+  }
 
   if (!editing) {
     return (

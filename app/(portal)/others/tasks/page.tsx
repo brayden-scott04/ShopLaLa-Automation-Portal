@@ -10,6 +10,7 @@ import {
   ChevronsUp,
   Eye,
   ListChecks,
+  Lock,
   Pencil,
   Plus,
   Search,
@@ -337,6 +338,10 @@ export default function TasksPage() {
     });
   }
 
+  function handleUpdatePosted(taskId: string, update: TaskProgressUpdate) {
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, updates: [update, ...t.updates] } : t)));
+  }
+
   function handleUpdateEdited(taskId: string, update: TaskProgressUpdate) {
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, updates: t.updates.map((u) => (u.id === update.id ? update : u)) } : t))
@@ -574,6 +579,15 @@ export default function TasksPage() {
                         >
                           {t.title}
                         </button>
+                        {t.personal && (
+                          <span
+                            title="Personal task: only you can see it"
+                            className="ml-2 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 align-middle text-xs font-normal text-muted-foreground no-underline"
+                          >
+                            <Lock className="size-3" aria-hidden />
+                            Personal
+                          </span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2">{formatDate(t.date)}</td>
                       <td className={cn("whitespace-nowrap px-3 py-2", overdue && "font-medium text-red-600 dark:text-red-400")}>
@@ -673,6 +687,7 @@ export default function TasksPage() {
         error={formError}
         onSave={handleSave}
         onUpdateEdited={handleUpdateEdited}
+        onUpdatePosted={handleUpdatePosted}
         onAcknowledge={handleToggleAcknowledged}
         onUpdatesRead={handleToggleUpdatesRead}
       />

@@ -29,6 +29,7 @@ import {
   type BsrSnapshot,
   type TrendsOverview,
 } from "@/lib/actions/trends";
+import { useCanEdit } from "@/components/item-access";
 import { ALERT_STATUS_LABELS, type AlertStatus } from "@/lib/fba-fee-tracker-constants";
 import {
   BSR_ALERT_KIND_LABELS,
@@ -148,6 +149,7 @@ function buildRows(o: TrendsOverview): Row[] {
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function TrendsView() {
+  const canEdit = useCanEdit();
   const [overview, setOverview] = useState<TrendsOverview | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -395,7 +397,7 @@ export default function TrendsView() {
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <div className="flex flex-wrap justify-end gap-1">
+                            <div className={cn("flex flex-wrap justify-end gap-1", !canEdit && "hidden")}>
                               {a.status === "open" && (
                                 <Button size="xs" variant="outline" onClick={() => setCaseAlert(a)}>
                                   Case raised

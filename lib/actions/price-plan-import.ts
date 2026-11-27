@@ -5,11 +5,19 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 
 async function requireStaff() {
   const session = await getSession();
   if (!session) return { error: "Unauthorized" as const };
   return { error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit(): Promise<{ error: string | null }> {
+  const res = await requireStaff();
+  if (res.error) return res;
+  return { error: await requireItemEdit("marketOps", "price-change-plans") };
 }
 
 // Deliberately does not include "asin" — a sheet with both ASIN and SKU columns should always
@@ -217,7 +225,7 @@ export async function analyzeBulkPriceImport(formData: FormData): Promise<{
   } | null;
   error: string | null;
 }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const file = formData.get("file");

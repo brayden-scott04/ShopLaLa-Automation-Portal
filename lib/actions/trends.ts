@@ -2,6 +2,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ALERT_STATUSES, type AlertStatus } from "@/lib/fba-fee-tracker-constants";
@@ -90,6 +91,15 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { session: null, error: "Unauthorized" as const };
   return { session, error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireStaff();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "trends");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
 }
 
 /** Page through a select past PostgREST's 1000-row cap. */
@@ -253,7 +263,7 @@ export async function updateBsrAlertStatus(
   caseId?: string | null,
   notes?: string | null
 ): Promise<{ data: BsrAlert | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
   if (!ALERT_STATUSES.includes(status)) return { data: null, error: `Invalid status: ${status}` };
   if (status === "case_raised" && !caseId?.trim()) {

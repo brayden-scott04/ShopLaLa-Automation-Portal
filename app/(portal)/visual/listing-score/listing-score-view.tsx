@@ -48,14 +48,13 @@ import {
   type SortDir,
 } from "@/lib/listing-score";
 import { ListingCard } from "@/components/listing-score/listing-card";
+import { useCanEdit } from "@/components/item-access";
 import { ListingTable } from "@/components/listing-score/listing-table";
 import { BulkNotesDialog } from "@/components/listing-score/bulk-notes-dialog";
 import { ListingSheet } from "@/components/listing-score/listing-sheet";
 import { AlertActions, AlertChange, AlertHeading, SEVERITY_STYLES } from "@/components/listing-score/alert-change";
 import { BAND_BG, BAND_TEXT, ScoreRing, relativeTime } from "@/components/listing-score/parts";
 
-/** Page access (assertItemAccess in layout.tsx) is the edit permission; the actions re-check it. */
-const CAN_EDIT = true;
 const PAGE = 48;
 const TABLE_PAGE = 100;
 const FEED_PREVIEW = 6;
@@ -168,6 +167,8 @@ function compareRows(a: Row, b: Row, key: ListingSort, dir: SortDir): number {
 }
 
 export default function ListingScoreView() {
+  // Edit (not view-only) access to the page; the actions re-check it.
+  const canEdit = useCanEdit();
   const [overview, setOverview] = useState<ListingScoreOverview | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -557,7 +558,7 @@ export default function ListingScoreView() {
                       </div>
                       <AlertActions
                         alert={a}
-                        canEdit={CAN_EDIT}
+                        canEdit={canEdit}
                         pending={pending}
                         onStatus={(s) => startTransition(async () => void (await setAlertStatus(a, s)))}
                         onCase={() => setCaseAlert(a)}
@@ -643,9 +644,11 @@ export default function ListingScoreView() {
                     },
                   ]}
                 />
-                <Button variant="outline" size="sm" className="h-9" onClick={() => setBulkOpen(true)}>
-                  <Upload /> Bulk update
-                </Button>
+                {canEdit && (
+                  <Button variant="outline" size="sm" className="h-9" onClick={() => setBulkOpen(true)}>
+                    <Upload /> Bulk update
+                  </Button>
+                )}
                 <Button variant="outline" size="sm" className="h-9" onClick={exportExcel} disabled={visible.length === 0}>
                   <Download /> Export
                 </Button>
@@ -712,7 +715,7 @@ export default function ListingScoreView() {
         notes={openRow?.notes}
         score={openRow?.score ?? null}
         staff={overview?.staff ?? []}
-        canEdit={CAN_EDIT}
+        canEdit={canEdit}
         onClose={() => setOpenSku(null)}
         onNotesSaved={saveNotes}
         onAlertStatus={setAlertStatus}

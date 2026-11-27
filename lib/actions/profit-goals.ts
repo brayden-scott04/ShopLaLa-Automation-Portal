@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { todaySgt } from "@/lib/ppc-daily-cap-constants";
 import { getStaffId } from "@/lib/actions/ppc-daily-cap";
 import { PROFIT_COUNTRIES, type ProfitScope } from "@/lib/profit-analytics-constants";
@@ -57,6 +58,15 @@ async function requireStaff() {
   return { session, error: null };
 }
 
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireStaff();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("dashboard", "profit-analytics");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
+}
+
 function num(value: number | string | null | undefined): number {
   const n = typeof value === "number" ? value : parseFloat(String(value ?? 0));
   return Number.isFinite(n) ? n : 0;
@@ -93,7 +103,7 @@ export async function createGoal(
   periodEnd: string,
   targetAmount: number
 ): Promise<{ data: ProfitGoal | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!GOAL_SCOPES.includes(scope)) {
@@ -146,7 +156,7 @@ export async function updateGoal(
   id: string,
   targetAmount: number
 ): Promise<{ data: ProfitGoal | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!Number.isFinite(targetAmount) || targetAmount <= 0 || targetAmount > MAX_GOAL_AMOUNT) {
@@ -170,7 +180,7 @@ export async function updateGoal(
 export async function deleteGoal(
   id: string
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();

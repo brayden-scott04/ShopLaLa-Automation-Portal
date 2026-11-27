@@ -3,7 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
-import { getMyPermissions } from "@/lib/permissions";
+import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
 import { isAllowed } from "@/lib/roles";
 import { getSkuDetail, getSkuPricing, type MarketplaceCode } from "@/lib/amazon/sp-api";
 
@@ -56,6 +56,15 @@ async function requirePlanAccess() {
   return { session, error: null };
 }
 
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requirePlanAccess();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "price-change-plans");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
+}
+
 export async function listPricePlans(): Promise<{ data: PricePlan[] | null; error: string | null }> {
   const { error } = await requireStaff();
   if (error) return { data: null, error };
@@ -102,7 +111,7 @@ export async function listPricePlans(): Promise<{ data: PricePlan[] | null; erro
 export async function applyManualStep(
   planId: string
 ): Promise<{ data: { newPrice: number; completed: boolean } | null; error: string | null }> {
-  const { session, error } = await requirePlanAccess();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const webhookUrl = process.env.N8N_PRICE_STEP_WEBHOOK_URL;
@@ -168,7 +177,7 @@ export async function createPricePlan(input: {
   targetPrice: number;
   increment: number;
 }): Promise<{ data: PricePlan | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const { sku, marketplace, priceType, targetPrice, increment } = input;
@@ -263,7 +272,7 @@ export async function createBulkPricePlans(input: {
   data: { created: PricePlan[]; skipped: { sku: string; error: string }[] } | null;
   error: string | null;
 }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const { skus, marketplace, priceType } = input;
@@ -366,7 +375,7 @@ export async function updatePricePlan(
   id: string,
   input: { targetPrice: number; increment: number }
 ): Promise<{ data: PricePlan | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const { targetPrice, increment } = input;
@@ -409,7 +418,7 @@ export async function updatePricePlan(
 export async function cancelPricePlans(
   ids: string[]
 ): Promise<{ data: { cancelled: string[] } | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
   if (ids.length === 0) return { data: { cancelled: [] }, error: null };
 

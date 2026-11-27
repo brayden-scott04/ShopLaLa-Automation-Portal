@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 
 // Brands, video assets and keyword themes are shared with Sponsored Brands
 // Upload — use the actions in ./bulk-campaign for those. This file only covers
@@ -12,6 +13,13 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { error: "Unauthorized" as const };
   return { error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit(): Promise<{ error: string | null }> {
+  const res = await requireStaff();
+  if (res.error) return res;
+  return { error: await requireItemEdit("marketOps", "ads-bulk-generator") };
 }
 
 export interface BrandLogo {
@@ -58,7 +66,7 @@ export async function listBrandLogos() {
 }
 
 export async function createBrandLogo(input: { brandId: string; label: string; assetId: string }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!input.brandId || !input.label.trim() || !input.assetId.trim()) {
@@ -76,7 +84,7 @@ export async function createBrandLogo(input: { brandId: string; label: string; a
 }
 
 export async function updateBrandLogo(id: string, updates: { label?: string; assetId?: string }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const dbUpdates: Record<string, unknown> = {};
@@ -95,7 +103,7 @@ export async function updateBrandLogo(id: string, updates: { label?: string; ass
 }
 
 export async function deleteBrandLogo(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -120,7 +128,7 @@ export async function listStoreUrls() {
 }
 
 export async function createStoreUrl(input: { brandId: string; label: string; url: string }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!input.brandId || !input.label.trim() || !input.url.trim()) {
@@ -138,7 +146,7 @@ export async function createStoreUrl(input: { brandId: string; label: string; ur
 }
 
 export async function updateStoreUrl(id: string, updates: { label?: string; url?: string }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const dbUpdates: Record<string, unknown> = {};
@@ -157,7 +165,7 @@ export async function updateStoreUrl(id: string, updates: { label?: string; url?
 }
 
 export async function deleteStoreUrl(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -182,7 +190,7 @@ export async function listPdpPresets() {
 }
 
 export async function savePdpPreset(sku: string, config: Record<string, unknown>) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const trimmedSku = sku.trim();
@@ -210,7 +218,7 @@ export async function savePdpPreset(sku: string, config: Record<string, unknown>
 }
 
 export async function deletePdpPreset(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();

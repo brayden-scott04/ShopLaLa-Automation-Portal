@@ -68,6 +68,36 @@ automation-portal/
 - There is no self-service signup or email/invite flow — admins create every account directly from `/admin/users`
 - **Admins can only create `"user"` accounts.** Granting `"admin"` (whether creating a new account or promoting an existing one) is blocked in `createStaffMember`/`updateStaffMember` and must be done directly in the Supabase `staff` table — this is intentional, not a bug. The UI only ever offers demoting an admin to user, never the reverse
 
+### Page access levels (view-only vs edit)
+
+Every gated page (each `NAV_GROUPS` item) resolves to one level per person: **none** (hidden,
+URL redirects to `/dashboard`), **view** (opens read-only) or **edit**. Admins are always edit.
+It is set per person only, from `/admin/users` → Manage access (No access / View / Edit); there
+are no per-role rules. Stored in `staff.permissions` jsonb: the section arrays list every granted
+page, exactly as before levels existed, plus an optional `viewOnly` key listing the read-only
+subset, e.g. `{"marketOps": ["products"], "viewOnly": {"marketOps": ["products"]}}`. Rows without
+`viewOnly` are all edit, so no data migration was needed (`resolveAccessLevel()` in `lib/roles.ts`).
+
+How it's enforced:
+
+- `getMyPermissions()` (`lib/permissions.ts`, React-`cache`d per request) returns `permissions`
+  (every page the person can open, so the sidebar, dashboard and `isAllowed()` are unchanged) and
+  `editable` (the subset they can change).
+- Each page's `layout.tsx` does `const level = await assertItemAccess(section, id)` and wraps
+  children in `<ItemAccessProvider level={level}>` (`components/item-access.tsx`). Client code calls
+  `useCanEdit()` to hide add/edit/delete controls, and `<PageHeader>` shows a "View only" badge.
+- **Every write server action calls `requireItemEdit(section, id)`** (usually via a local
+  `requirePageEdit()` helper in that action file), which returns `null`, `"Forbidden"` or the
+  translated `errors.viewOnly`. Hiding controls is cosmetic; this is the real gate. Reads only need
+  page access. Previews that feed an edit (Excel parse, AI import, Pull from Amazon) count as writes.
+  The Ads Bulk Generator's "Generate file" route stays view-allowed: it only builds a download.
+- Calendar: page view-only empties `editableCalendarIds`, so every calendar is read-only and pings
+  are off, whatever the calendar's own owner/editor roles say. NPL Workflow editing needs edit
+  access **and** admin/leader.
+- **Tasks has no view-only level** (`noViewOnly: true` on its nav item): everyone with access
+  edits their own tasks, under the page's own owner/assignee rules. `resolveAll()` turns "view"
+  into "edit" for such pages, and Manage access only offers No access / Edit for them. Its actions deliberately don't call `requireItemEdit`.
+
 ### Public routes (no auth required)
 
 `/login`, `/api/auth/login`
@@ -460,14 +490,21 @@ Backs `/others/tasks` (Others → "Tasks"), which replaced the old Boards and Da
 - **`task_assignees`**: `(task_id, username)`, cascade on delete.
 
 A task is visible **only to its owner and assignees** — admins included, for privacy (no admin override), enforced in `lib/actions/tasks.ts`
-(not RLS — policies are permissive and writes use the service client). **Seeing is not editing**: the owner
+(not RLS — policies are permissive and writes use the service client). The one exception is `listProfileTasks()`, which gives
+admins and leaders (`canManageProfiles`) a read-only list of a person's tasks for their `/team/<username>` profile.
+
+- **Personal tasks** (`tasks.is_personal`, DDL `sql/task_personal_migration.sql`): the owner-only "Personal task" switch in the
+  dialog. A personal task is visible to its owner alone, keeps no assignees but the owner (`assigneesFor()` drops them on save,
+  and `toTask()` ignores stray rows), and is excluded from `listProfileTasks()`. Only the owner can switch it. **Seeing is not editing**: the owner
 always edits, assignees only if `task_assignees.can_edit` (set per person by the owner in the dialog's
 "Who can edit" row; only the owner changes it, and people a non-owner editor adds start view-only).
 View-only assignees can still post updates and acknowledge. Only the owner can tick done (`canMarkDone`,
 enforced in `setTaskDone`) or delete.
 
-- **Updates** (`task_updates`) are posted by the dialog's Save, not a separate button (`input.update` on
-  `updateTrackedTask`; view-only people go through `addTaskUpdate`). Authors can edit their own
+- **Updates** (`task_updates`) are posted by the dialog's Save (`input.update` on
+  `updateTrackedTask`; view-only people go through `addTaskUpdate`). There is also a **Post update**
+  button under the draft box, which calls `addTaskUpdate` straight away, clears the draft and keeps the
+  dialog open, without saving any other unsaved field changes. Authors can edit their own
   (`editTaskUpdate`), which sets `edited_at`.
 - **Two separate read buttons.** "Acknowledge task" (amber, assignees only, `setTaskAcknowledged` →
   `task_assignees.acknowledged_at`) is set once and isn't reset by updates. "Mark updates read" (blue,
@@ -599,14 +636,12 @@ Backs the Dashboard's top section: **Upcoming** on the left (open Tasks I'm on, 
 - **People Manager**: `staff.people_manager`, one per person. Covers salary, performance review, attendance, leave and career development.
 - **Functional Managers**: `staff_functional_managers`, any number. Covers main work, priorities, targets, projects and daily direction.
 - **Teams**: `teams` and `team_members`. A person can be in several teams. Removing a team's last member deletes the team (`removeTeamMember`).
-- **Current tasks & projects** are **shared**, so several people can work on the same task.
-  - `responsibilities` holds the task itself: `title` and `project_manager`. Edits to these show on everyone's list.
-  - `responsibility_assignees` holds `(responsibility_id, username)` plus that person's **own** `priority` and `position`.
-  - Adding a task offers **Existing task**, which picks any task the person isn't on yet and joins them to it, or **New task**.
-  - Each row shows who else is "Working with" them on it.
-  - "Remove" takes only this person off the task. When the last person is removed, the task is deleted (`removeResponsibilityAssignee`).
-  - `priority` references `responsibility_priorities(level)`, a shared legend of level, label and description that staff can edit.
-  - **0 means inactive / on hold**. It is always listed last and greyed out (`compareResponsibilities`).
+- **Current tasks & projects** shows the person's real **Tasks** (`/others/tasks`), not a separate list: every non-personal task
+  they own or are assigned to, from `listProfileTasks()` in `lib/actions/tasks.ts`. Sorted by priority (1 = highest), done last
+  and greyed. **Only admins and leaders get the section** (`StaffProfile.tasks` is `null` for everyone else, so the card isn't
+  rendered). It is read-only; tasks are changed on the Tasks page.
+  - It replaced the hand-kept `responsibilities` / `responsibility_assignees` / `responsibility_priorities` list (6 seeded
+    rows). Those tables are still in the DB but nothing in the portal reads or writes them any more.
 - **Last reviewed**: `staff.profile_reviewed_on`.
 - Every staff reference is a FK on `staff(username)` with `ON UPDATE CASCADE`, so only portal accounts can be picked.
 - Everyone can view. Only **admins and leaders** (`canManageProfiles`) can edit. Actions are in `lib/actions/staff-profile.ts` and constants in `lib/staff-profile-constants.ts`.
@@ -813,9 +848,12 @@ the dashboard cards.
    `<group prefix>[/<subgroup>]/<id>`.
 2. Create `app/(portal)/<prefix>/[<subgroup>/]<id>/page.tsx` — `<PageHeader>` then whatever custom
    content (or `<PlaceholderPage item={…} />` for now).
-3. Create a sibling `layout.tsx` calling `assertItemAccess("<section>", "<id>")` — that guard is
-   what stops a direct URL visit, not the hidden sidebar link. Any API route / server action for
-   the page should check `isAllowed(role, permissions, "<section>", "<id>")` the same way.
+3. Create a sibling `layout.tsx` that does `const level = await assertItemAccess("<section>", "<id>")`
+   and returns `<ItemAccessProvider level={level}>{children}</ItemAccessProvider>`. That guard is
+   what stops a direct URL visit, not the hidden sidebar link. Every server action / API route that
+   **changes** data must call `requireItemEdit("<section>", "<id>")` (view-only staff are refused);
+   read-only ones check `isAllowed(role, permissions, "<section>", "<id>")`. In the page's client
+   components, hide edit controls with `useCanEdit()`. See "Page access levels" above.
 
 That's it — sidebar, dashboard, access editor and permission sanitising all pick it up.
 
@@ -888,7 +926,9 @@ Below `<PageHeader>`, each page is entirely custom — there are no shared layou
 | `lib/supabase/server.ts` | Supabase client for server-side code |
 | `lib/supabase/client.ts` | Supabase client for browser code |
 | `lib/actions/staff.ts` | Staff CRUD, `createStaffMember`, `getStaffDirectory`, `getCurrentUser` |
-| `middleware.ts` | Route protection + role-based redirects |
+| `proxy.ts` | Route protection + role-based redirects (Next 16's renamed middleware) |
+| `lib/permissions.ts` | `getMyPermissions`, `assertItemAccess`, `requireItemEdit` |
+| `components/item-access.tsx` | `ItemAccessProvider`, `useCanEdit`, the "View only" badge |
 | `app/(portal)/layout.tsx` | Sidebar + topbar shell |
 | `app/(portal)/admin/users/page.tsx` | Create staff accounts and manage roles |
 | `app/(portal)/team/page.tsx` | Read-only staff directory (visible to all staff) |

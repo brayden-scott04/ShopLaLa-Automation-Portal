@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SPONSORED_BRANDS_UPLOAD_ENABLED } from "@/lib/features";
 import { getSession } from "@/lib/session";
-import { getMyPermissions } from "@/lib/permissions";
+import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
 import { isAllowed } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -34,6 +34,9 @@ export async function POST(req: NextRequest) {
   if (!isAllowed(role, permissions, "marketOps", "sponsored-brands-upload")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  // Creating campaigns on Amazon is a change, so view-only access isn't enough.
+  const viewOnly = await requireItemEdit("marketOps", "sponsored-brands-upload");
+  if (viewOnly) return NextResponse.json({ error: viewOnly }, { status: 403 });
 
   const body = await req.json();
   const { campaigns } = body as { campaigns: IncomingCampaign[] };

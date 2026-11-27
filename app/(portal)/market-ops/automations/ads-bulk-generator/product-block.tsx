@@ -1,5 +1,6 @@
 "use client";
 
+import { useCanEdit } from "@/components/item-access";
 import { useState } from "react";
 import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
@@ -172,6 +173,7 @@ export default function ProductBlock({
       ? block.storeUrl.trim()
       : storeUrls.find((u) => u.id === block.storeUrlId)?.url.trim() ?? "";
 
+  const canEdit = useCanEdit();
   const filteredPresets = skuSearch.trim()
     ? presets.filter((p) => p.sku.toLowerCase().includes(skuSearch.trim().toLowerCase()))
     : presets;
@@ -764,6 +766,7 @@ export default function ProductBlock({
                             variant="ghost"
                             size="xs"
                             disabled={presetBusy}
+                            hidden={!canEdit}
                             onClick={() => onDeletePreset(p)}
                             className="text-destructive hover:text-destructive"
                           >
@@ -779,7 +782,7 @@ export default function ProductBlock({
                     )}
                   </div>
                 )}
-                <div className="flex flex-wrap items-end gap-2">
+                <div className="flex flex-wrap items-end gap-2" hidden={!canEdit}>
                   <div className="max-w-xs flex-1">
                     <span className="mb-1 block text-xs text-muted-foreground">Save this box as SKU</span>
                     <Input

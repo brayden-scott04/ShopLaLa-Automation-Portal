@@ -3,7 +3,7 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
 import { getMyPermissions } from "@/lib/permissions";
-import { canManageProfiles, isAllowed } from "@/lib/roles";
+import { canEditItem, canManageProfiles, isAllowed } from "@/lib/roles";
 import {
   workflowContentSchema,
   type WorkflowContent,
@@ -14,7 +14,7 @@ import defaultContent from "@/lib/npl-workflow/default-content.json";
 import { getT } from "@/lib/i18n/server";
 
 // New Product Launch Workflow. Anyone with access to the page can read it; only admins and
-// leaders can change it. Both tables have RLS on with no policies, so every read and write goes
+// leaders with edit (not view-only) access can change it. Both tables have RLS on with no policies, so every read and write goes
 // through the service client after the checks below.
 
 type Result<T> = { data: T | null; error: string | null };
@@ -25,11 +25,12 @@ const ITEM = "new-product-launch-workflow";
 async function requireViewer() {
   const session = await getSession();
   if (!session) return { session: null, canEdit: false, error: "Unauthorized" as const };
-  const { role, permissions } = await getMyPermissions();
+  const { role, permissions, editable } = await getMyPermissions();
   if (!isAllowed(role, permissions, SECTION, ITEM)) {
     return { session: null, canEdit: false, error: "Forbidden" as const };
   }
-  return { session, canEdit: canManageProfiles(role), error: null };
+  // Editing needs both: edit (not view-only) access to the page, and admin or leader.
+  return { session, canEdit: canManageProfiles(role) && canEditItem(role, editable, SECTION, ITEM), error: null };
 }
 
 async function requireEditor() {

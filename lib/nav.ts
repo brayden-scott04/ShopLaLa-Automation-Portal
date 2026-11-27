@@ -57,6 +57,12 @@ export interface NavItem {
   subgroup?: NavSubgroup;
   /** Visible to everyone and not part of the permission model. */
   ungated?: boolean;
+  /**
+   * No view-only level: anyone who can open the page can edit (Tasks, where everyone manages
+   * their own tasks and the page has its own owner/assignee rules). "View" grants and role
+   * rules count as "edit" here, and the admin UI only offers No access / Edit.
+   */
+  noViewOnly?: boolean;
 }
 
 export interface NavGroup {
@@ -93,6 +99,7 @@ interface NavItemInput {
   id?: string;
   href?: string;
   ungated?: boolean;
+  noViewOnly?: boolean;
 }
 
 function defineNavItem(input: NavItemInput): NavItem {
@@ -268,6 +275,7 @@ export const tasks = defineNavItem({
   description: "Track tasks and projects with owners, assignees, and priority",
   icon: ListChecks,
   section: "others",
+  noViewOnly: true,
 });
 
 export const companyInbox = defineNavItem({

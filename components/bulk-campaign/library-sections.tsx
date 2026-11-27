@@ -5,6 +5,8 @@
 
 import { useState } from "react";
 import { Search, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useCanEdit } from "@/components/item-access";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -125,12 +127,13 @@ export function BrandsSection({ brands, onChanged }: { brands: Brand[]; onChange
     onChanged();
   }
 
+  const canEdit = useCanEdit();
   return (
     <Card>
       <CardHeader className="grid-cols-1! sm:grid-cols-[1fr_auto]!">
         <CardTitle>Brand Profiles</CardTitle>
         <CardDescription>Amazon brand entity used to fill in bulk campaign rows</CardDescription>
-        <CardAction>
+        <CardAction className={canEdit ? undefined : "hidden"}>
           <Button variant="outline" size="sm" onClick={openAdd}>
             + Add Brand
           </Button>
@@ -151,7 +154,7 @@ export function BrandsSection({ brands, onChanged }: { brands: Brand[]; onChange
                   <Badge variant="outline">{b.country}</Badge>
                   <span className="truncate text-muted-foreground">{b.brand_name}</span>
                 </div>
-                <div className="flex shrink-0 gap-1">
+                <div className={cn("flex shrink-0 gap-1", !canEdit && "hidden")}>
                   <Button variant="ghost" size="xs" onClick={() => openEdit(b)}>
                     Edit
                   </Button>
@@ -352,12 +355,13 @@ export function AssetsSection({
     return brands.find((b) => b.id === id)?.name ?? "Unknown brand";
   }
 
+  const canEdit = useCanEdit();
   return (
     <Card>
       <CardHeader className="grid-cols-1! sm:grid-cols-[1fr_auto]!">
         <CardTitle>Video Assets</CardTitle>
         <CardDescription>Amazon creative asset IDs, per brand</CardDescription>
-        <CardAction className="flex items-center gap-2">
+        <CardAction className={cn("flex items-center gap-2", !canEdit && "hidden")}>
           {selected.size > 0 && (
             <Button
               variant="outline"
@@ -393,7 +397,7 @@ export function AssetsSection({
           <p className="text-sm text-muted-foreground">No video assets yet.</p>
         ) : (
           <div className="space-y-2">
-            <label className="flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground">
+            <label className={cn("flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground", !canEdit && "hidden")}>
               <Checkbox
                 checked={selected.size === assets.length}
                 onCheckedChange={toggleSelectAll}
@@ -407,6 +411,7 @@ export function AssetsSection({
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <Checkbox
+                    className={canEdit ? undefined : "hidden"}
                     checked={selected.has(a.id)}
                     onCheckedChange={() => toggleSelected(a.id)}
                   />
@@ -414,7 +419,7 @@ export function AssetsSection({
                   <Badge variant="outline">{brandName(a.brand_id)}</Badge>
                   <span className="truncate font-mono text-xs text-muted-foreground">{a.asset_id}</span>
                 </div>
-                <div className="flex shrink-0 gap-1">
+                <div className={cn("flex shrink-0 gap-1", !canEdit && "hidden")}>
                   <Button variant="ghost" size="xs" onClick={() => openEdit(a)}>
                     Edit
                   </Button>
@@ -645,12 +650,13 @@ export function KeywordGarageSection({
     onChanged();
   }
 
+  const canEdit = useCanEdit();
   return (
     <Card>
       <CardHeader className="grid-cols-1! sm:grid-cols-[1fr_auto]!">
         <CardTitle>Keyword Garage</CardTitle>
         <CardDescription>Reusable keyword and negative-keyword sets</CardDescription>
-        <CardAction className="flex items-center gap-2">
+        <CardAction className={cn("flex items-center gap-2", !canEdit && "hidden")}>
           {selected.size > 0 && (
             <Button
               variant="outline"
@@ -703,7 +709,7 @@ export function KeywordGarageSection({
             {results.length === 0 ? (
               <p className="px-3 py-2 text-sm text-muted-foreground">No themes match &ldquo;{query.trim()}&rdquo;.</p>
             ) : (
-              <label className="flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground">
+              <label className={cn("flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground", !canEdit && "hidden")}>
                 <Checkbox checked={allVisibleSelected} onCheckedChange={toggleSelectAll} />
                 {q ? `Select all ${results.length} shown` : "Select all"}
               </label>
@@ -714,7 +720,7 @@ export function KeywordGarageSection({
                 className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-sm"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <Checkbox checked={selected.has(t.id)} onCheckedChange={() => toggleSelected(t.id)} />
+                  <Checkbox className={canEdit ? undefined : "hidden"} checked={selected.has(t.id)} onCheckedChange={() => toggleSelected(t.id)} />
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="truncate font-medium">{t.name}</span>
@@ -725,7 +731,7 @@ export function KeywordGarageSection({
                     )}
                   </div>
                 </div>
-                <div className="flex shrink-0 gap-1">
+                <div className={cn("flex shrink-0 gap-1", !canEdit && "hidden")}>
                   <Button variant="ghost" size="xs" onClick={() => openEdit(t)}>
                     Edit
                   </Button>

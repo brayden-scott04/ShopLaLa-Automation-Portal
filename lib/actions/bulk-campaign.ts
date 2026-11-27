@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import type { Country } from "@/lib/xlsx/buildSponsoredBrandsBulk";
 
 const VALID_COUNTRIES: Country[] = ["US", "CA", "MX", "AU", "EU", "UK", "JP"];
@@ -11,6 +12,13 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { error: "Unauthorized" as const };
   return { error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit(): Promise<{ error: string | null }> {
+  const res = await requireStaff();
+  if (res.error) return res;
+  return { error: await requireItemEdit("marketOps", ["ads-bulk-generator", "sponsored-brands-upload"]) };
 }
 
 export interface Brand {
@@ -75,7 +83,7 @@ export async function createBrand(input: {
   brandLogoAssetId?: string;
   storePageUrl?: string;
 }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!VALID_COUNTRIES.includes(input.country as Country)) {
@@ -113,7 +121,7 @@ export async function updateBrand(
     storePageUrl?: string;
   }
 ) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (updates.country !== undefined && !VALID_COUNTRIES.includes(updates.country as Country)) {
@@ -142,7 +150,7 @@ export async function updateBrand(
 }
 
 export async function deleteBrand(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -167,7 +175,7 @@ export async function listVideoAssets() {
 }
 
 export async function createVideoAsset(input: { brandId: string; label: string; assetId: string }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!input.label.trim() || !input.assetId.trim()) {
@@ -185,7 +193,7 @@ export async function createVideoAsset(input: { brandId: string; label: string; 
 }
 
 export async function updateVideoAsset(id: string, updates: { label?: string; assetId?: string }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const dbUpdates: Record<string, unknown> = {};
@@ -204,7 +212,7 @@ export async function updateVideoAsset(id: string, updates: { label?: string; as
 }
 
 export async function deleteVideoAsset(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -215,7 +223,7 @@ export async function deleteVideoAsset(id: string) {
 
 /** Bulk delete, used for both "Delete Selected" and "Delete All" — the caller passes every id it wants gone. */
 export async function deleteVideoAssets(ids: string[]) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (ids.length === 0) return { data: { ok: true, deleted: 0 }, error: null };
@@ -247,7 +255,7 @@ export async function createKeywordTheme(input: {
   keywords: string;
   negativeKeywords: string;
 }) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!input.name.trim()) return { data: null, error: "Name is required" };
@@ -271,7 +279,7 @@ export async function updateKeywordTheme(
   id: string,
   updates: { brandId?: string | null; name?: string; keywords?: string; negativeKeywords?: string }
 ) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const dbUpdates: Record<string, unknown> = {};
@@ -292,7 +300,7 @@ export async function updateKeywordTheme(
 }
 
 export async function deleteKeywordTheme(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -303,7 +311,7 @@ export async function deleteKeywordTheme(id: string) {
 
 /** Bulk delete, used for both "Delete Selected" and "Delete All" — the caller passes every id it wants gone. */
 export async function deleteKeywordThemes(ids: string[]) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (ids.length === 0) return { data: { ok: true, deleted: 0 }, error: null };
@@ -315,7 +323,7 @@ export async function deleteKeywordThemes(ids: string[]) {
 }
 
 export async function duplicateKeywordTheme(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -356,7 +364,7 @@ export async function listPresets() {
 }
 
 export async function savePreset(sku: string, config: Record<string, unknown>) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const trimmedSku = sku.trim();
@@ -388,7 +396,7 @@ export async function savePreset(sku: string, config: Record<string, unknown>) {
 }
 
 export async function deletePreset(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -420,7 +428,7 @@ export async function listProducts() {
 }
 
 export async function saveProduct(config: Record<string, unknown>, id?: string | null) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!config || typeof config !== "object") {
@@ -445,7 +453,7 @@ export async function saveProduct(config: Record<string, unknown>, id?: string |
 }
 
 export async function deleteProduct(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -456,7 +464,7 @@ export async function deleteProduct(id: string) {
 
 /** Bulk delete, used for both "Remove Selected" and "Remove All" — the caller passes every id it wants gone. */
 export async function deleteProducts(ids: string[]) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (ids.length === 0) return { data: { ok: true, deleted: 0 }, error: null };

@@ -1,17 +1,21 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 import {
+  type AccessLevel,
   type Role,
   type Section,
   type PermissionSet,
+  type StoredAccess,
   EMPTY_PERMISSIONS,
   SECTIONS,
-  toPermissionSet,
-  isAllowed,
+  resolveAccessLevel,
+  toStoredAccess,
 } from "@/lib/roles";
 import { NAV_GROUPS } from "@/lib/nav";
+import { getT } from "@/lib/i18n/server";
 
 /** Every grantable item id per section — the universe an admin can grant from. */
 export const ALL_ITEM_IDS = Object.fromEntries(
@@ -21,40 +25,82 @@ export const ALL_ITEM_IDS = Object.fromEntries(
   ])
 ) as PermissionSet;
 
+/** Pages with no view-only level (NavItem.noViewOnly): any access there is edit. */
+const NO_VIEW_ONLY = new Set(
+  NAV_GROUPS.flatMap((group) => group.items.filter((item) => item.noViewOnly).map((item) => item.id))
+);
+
 /**
  * Strips any ids that don't correspond to a real item, so a stale or forged
  * grant can never widen access. Used when saving and when reading permissions.
  */
-export function sanitizePermissions(input: unknown): PermissionSet {
-  const parsed = toPermissionSet(input);
-  const result = { ...EMPTY_PERMISSIONS };
+export function sanitizeStoredAccess(input: unknown): StoredAccess {
+  const parsed = toStoredAccess(input);
+  const granted = { ...EMPTY_PERMISSIONS };
+  const viewOnly = { ...EMPTY_PERMISSIONS };
   for (const section of SECTIONS) {
-    result[section] = parsed[section].filter((id) => ALL_ITEM_IDS[section].includes(id));
+    granted[section] = parsed.granted[section].filter((id) => ALL_ITEM_IDS[section].includes(id));
+    viewOnly[section] = parsed.viewOnly[section].filter((id) => granted[section].includes(id));
   }
-  return result;
+  return { granted, viewOnly };
+}
+
+function resolveAll(
+  role: Role,
+  access: StoredAccess
+): { permissions: PermissionSet; editable: PermissionSet } {
+  const permissions = { ...EMPTY_PERMISSIONS };
+  const editable = { ...EMPTY_PERMISSIONS };
+  for (const section of SECTIONS) {
+    const levels = ALL_ITEM_IDS[section].map((id) => {
+      const level = resolveAccessLevel(role, access, section, id);
+      return [id, level === "view" && NO_VIEW_ONLY.has(id) ? "edit" : level] as const;
+    });
+    permissions[section] = levels.filter(([, l]) => l !== "none").map(([id]) => id);
+    editable[section] = levels.filter(([, l]) => l === "edit").map(([id]) => id);
+  }
+  return { permissions, editable };
 }
 
 /**
- * Reads the current session's role and access grants fresh from the DB (never
- * from the JWT), so an admin's grant/revoke takes effect immediately. Admins
- * report every known item id (implicit full access). Returns empty permissions
- * for a missing session so callers can gate safely.
+ * Reads the current session's role and access fresh from the DB (never from the JWT), so an
+ * admin's change takes effect immediately.
+ *
+ * - `permissions`: every page the person can open (view or edit). The sidebar, dashboard and
+ *   `isAllowed()` use this, so it means exactly what it meant before view-only existed.
+ * - `editable`: the subset they can change things on.
+ *
+ * Admins report every item in both. Returns empty sets for a missing session so callers can
+ * gate safely. Cached per request, so a layout and the actions it renders share one lookup.
  *
  * `accountExists` is false when the session's username no longer matches a
  * staff row (renamed or deleted since they logged in); the portal layout sends
  * them back to /login. Admin sessions skip the lookup, and admin accounts can't
  * be renamed from the portal.
  */
-export async function getMyPermissions(): Promise<{
+export const getMyPermissions = cache(async (): Promise<{
   role: Role;
   permissions: PermissionSet;
+  editable: PermissionSet;
   accountExists: boolean;
-}> {
+}> => {
   const session = await getSession();
-  if (!session) return { role: "user", permissions: EMPTY_PERMISSIONS, accountExists: false };
+  if (!session) {
+    return {
+      role: "user",
+      permissions: EMPTY_PERMISSIONS,
+      editable: EMPTY_PERMISSIONS,
+      accountExists: false,
+    };
+  }
 
   if (session.role === "admin") {
-    return { role: "admin", permissions: { ...ALL_ITEM_IDS }, accountExists: true };
+    return {
+      role: "admin",
+      permissions: { ...ALL_ITEM_IDS },
+      editable: { ...ALL_ITEM_IDS },
+      accountExists: true,
+    };
   }
 
   const supabase = await createClient();
@@ -64,23 +110,51 @@ export async function getMyPermissions(): Promise<{
     .eq("username", session.username)
     .single();
 
+  const { permissions, editable } = resolveAll(session.role, sanitizeStoredAccess(data?.permissions));
+
   return {
     role: session.role,
-    permissions: sanitizePermissions(data?.permissions),
+    permissions,
+    editable,
     // PGRST116 = .single() matched zero rows. Any other error (network, etc.)
     // shouldn't sign someone out.
     accountExists: Boolean(data) || error?.code !== "PGRST116",
   };
+});
+
+/** The current person's level on one page. */
+export async function getItemAccess(section: Section, id: string): Promise<AccessLevel> {
+  const { permissions, editable } = await getMyPermissions();
+  if (editable[section].includes(id)) return "edit";
+  if (permissions[section].includes(id)) return "view";
+  return "none";
 }
 
 /**
  * Server guard for an item page/route. Redirects to /dashboard when the current
  * user lacks access — this is the real gate against direct URLs, independent of
- * whether the sidebar link is hidden.
+ * whether the sidebar link is hidden. Returns the level ("view" | "edit") so the
+ * layout can hand it to <ItemAccessProvider>.
  */
-export async function assertItemAccess(section: Section, id: string): Promise<void> {
-  const { role, permissions } = await getMyPermissions();
-  if (!isAllowed(role, permissions, section, id)) {
-    redirect("/dashboard");
-  }
+export async function assertItemAccess(section: Section, id: string): Promise<AccessLevel> {
+  const level = await getItemAccess(section, id);
+  if (level === "none") redirect("/dashboard");
+  return level;
+}
+
+/**
+ * Gate for any server action or route that changes data on a page. Returns null when the
+ * current person can edit the page, otherwise a translated error to hand back to the UI:
+ * "view only" when they can open the page, the "Forbidden" sentinel when they can't.
+ */
+export async function requireItemEdit(
+  section: Section,
+  id: string | string[]
+): Promise<string | null> {
+  // Several ids = tables shared by more than one page (e.g. the bulk-campaign Library):
+  // editing on any of them is enough.
+  const levels = await Promise.all((Array.isArray(id) ? id : [id]).map((i) => getItemAccess(section, i)));
+  if (levels.includes("edit")) return null;
+  if (levels.includes("view")) return (await getT())("errors.viewOnly");
+  return "Forbidden";
 }

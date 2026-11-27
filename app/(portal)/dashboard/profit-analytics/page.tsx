@@ -53,6 +53,7 @@ import {
   type GoalProgress,
 } from "@/lib/actions/profit-goals";
 import { GOAL_METRICS, type GoalMetric } from "@/lib/profit-goals-constants";
+import { useCanEdit } from "@/components/item-access";
 // PROFIT_COUNTRIES and ProfitScope must come from the plain constants module,
 // not the "use server" actions file -- every export of a "use server" file is
 // rewritten into a server-action reference. That breaks a runtime constant
@@ -123,6 +124,7 @@ function relativeTime(iso: string | null): string {
 }
 
 export default function ProfitAnalyticsPage() {
+  const canEdit = useCanEdit();
   const [scope, setScope] = useState<ProfitScope>("ALL");
   const [rangeKey, setRangeKey] = useState<(typeof RANGES)[number]["key"] | "custom">("90");
   const [overview, setOverview] = useState<ProfitOverview | null>(null);
@@ -463,7 +465,7 @@ export default function ProfitAnalyticsPage() {
           <CardHeader className="grid-cols-1! sm:grid-cols-[1fr_auto]!">
             <CardTitle>Goal vs Realtime</CardTitle>
             <CardDescription>Manually-set targets for the current period</CardDescription>
-            <CardAction>
+            <CardAction className={canEdit ? undefined : "hidden"}>
               <button
                 onClick={openGoalsDialog}
                 title="Manage goals"
@@ -478,11 +480,16 @@ export default function ProfitAnalyticsPage() {
               <Skeleton className="h-16 w-full" />
             ) : goalProgress.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No goal set for the current period.{" "}
-                <button onClick={openGoalsDialog} className="text-primary underline">
-                  Set one
-                </button>
-                .
+                No goal set for the current period.
+                {canEdit && (
+                  <>
+                    {" "}
+                    <button onClick={openGoalsDialog} className="text-primary underline">
+                      Set one
+                    </button>
+                    .
+                  </>
+                )}
               </p>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">

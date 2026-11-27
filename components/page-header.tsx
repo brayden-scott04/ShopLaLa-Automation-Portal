@@ -1,11 +1,13 @@
 import type { LucideIcon } from "lucide-react";
 import { NavText } from "@/lib/i18n/nav";
 import { PageGuideButton } from "@/components/page-guide";
+import { ViewOnlyBadge } from "@/components/item-access";
 
 /**
  * Pages pass already-translated text, or a nav item's English name/description
  * (title={item.name}), which <NavText> translates from the nav dictionary.
  * The "Page guide" button next to the title is keyed by the URL, so every page gets one for free.
+ * A "View only" badge appears next to it on a page the person can only view (<ItemAccessProvider>).
  */
 export function PageHeader({
   icon: Icon,
@@ -30,6 +32,7 @@ export function PageHeader({
             <NavText text={title} />
           </h1>
           <PageGuideButton path={guidePath} />
+          <ViewOnlyBadge />
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
           <NavText text={description} />

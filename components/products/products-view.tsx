@@ -41,6 +41,7 @@ import {
   setProductPrice,
   type PriceImportPreview,
 } from "@/lib/actions/product-prices";
+import { useCanEdit } from "@/components/item-access";
 import {
   commissionRmb,
   formatRmb,
@@ -73,6 +74,7 @@ export function ProductsView({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const canEdit = useCanEdit();
   const [prices, setPrices] = useState<ProductPrice[] | null>(null);
   const [factories, setFactories] = useState<FactoryRef[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -264,7 +266,7 @@ export function ProductsView({
       </nav>
 
       <div className="min-w-0 space-y-4">
-        {missingSku && (
+        {missingSku && canEdit && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
             <span>
               No price recorded for <span className="font-mono font-medium">{missingSku}</span>.
@@ -297,14 +299,18 @@ export function ProductsView({
                     View in Partners
                   </Link>
                 )}
-                <button onClick={() => setImportOpen(true)} className={secondaryBtn}>
-                  <Upload className="size-4" />
-                  Import from Excel
-                </button>
-                <button onClick={() => setAddState({ sku: "" })} className={primaryBtn}>
-                  <Plus className="size-4" />
-                  Add SKU
-                </button>
+                {canEdit && (
+                  <>
+                    <button onClick={() => setImportOpen(true)} className={secondaryBtn}>
+                      <Upload className="size-4" />
+                      Import from Excel
+                    </button>
+                    <button onClick={() => setAddState({ sku: "" })} className={primaryBtn}>
+                      <Plus className="size-4" />
+                      Add SKU
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -417,7 +423,7 @@ export function ProductsView({
                 </table>
               </div>
             )}
-            <p className="text-xs text-muted-foreground">
+            <p className={cn("text-xs text-muted-foreground", !canEdit && "hidden")}>
               Click any amount to edit it. Enter or clicking away saves; Esc cancels. Type Supplier (or 0) in Local
               delivery when the supplier pays; FOB rows show it by default. Total is blank until a row has a shipping
               fee.
@@ -459,6 +465,7 @@ function PriceRow({
   onDelete: () => void;
 }) {
   const commission = commissionRmb(row);
+  const canEdit = useCanEdit();
   return (
     <tr
       id={`price-row-${row.id}`}
@@ -472,8 +479,9 @@ function PriceRow({
         <select
           value={row.partner_id ?? ""}
           onChange={(e) => onFactory(e.target.value || null)}
+          disabled={!canEdit}
           aria-label={`Factory for ${row.sku}`}
-          className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm hover:border-input focus:border-input focus:outline-none focus:ring-2 focus:ring-ring"
+          className="w-full rounded-md disabled:cursor-default disabled:opacity-100 border border-transparent bg-transparent px-1.5 py-1 text-sm hover:border-input focus:border-input focus:outline-none focus:ring-2 focus:ring-ring"
         >
           <option value="">Unassigned</option>
           {factories.map((f) => (
@@ -543,11 +551,15 @@ function PriceRow({
               <Copy />
               Copy SKU
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}>
-              <Trash2 />
-              Remove
-            </DropdownMenuItem>
+            {canEdit && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                  <Trash2 />
+                  Remove
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </td>
@@ -570,12 +582,14 @@ function DetailSelect({
   options: readonly string[];
   onChange: (value: string | null) => void;
 }) {
+  const canEdit = useCanEdit();
   return (
     <select
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value || null)}
+      disabled={!canEdit}
       aria-label={label}
-      className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-sm hover:border-input focus:border-input focus:outline-none focus:ring-2 focus:ring-ring"
+      className="w-full rounded-md disabled:cursor-default disabled:opacity-100 border border-transparent bg-transparent px-1 py-1 text-sm hover:border-input focus:border-input focus:outline-none focus:ring-2 focus:ring-ring"
     >
       <option value="">—</option>
       {options.map((o) => (
@@ -607,11 +621,25 @@ function PriceCell({
   display?: string;
   ariaLabel?: string;
 }) {
+  const canEdit = useCanEdit();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
 
   if (!editing) {
+    const shown =
+      value === null ? (
+        <span className="text-muted-foreground/50">{empty ?? "—"}</span>
+      ) : value === 0 && zeroWord ? (
+        <span className="text-muted-foreground/50">{zeroWord}</span>
+      ) : (
+        (display ?? formatRmb(value))
+      );
+    if (!canEdit) {
+      return (
+        <div className="px-3 py-1.5 text-right font-medium whitespace-nowrap tabular-nums">{shown}</div>
+      );
+    }
     return (
       <button
         aria-label={ariaLabel}

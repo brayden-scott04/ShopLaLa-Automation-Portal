@@ -1,8 +1,7 @@
 "use server";
 
 import { getSession } from "@/lib/session";
-import { getMyPermissions } from "@/lib/permissions";
-import { isAllowed } from "@/lib/roles";
+import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ALERT_STATUSES, type AlertStatus } from "@/lib/fba-fee-tracker-constants";
@@ -58,8 +57,8 @@ async function requireStaff() {
 async function requireEditor() {
   const session = await getSession();
   if (!session) return { session: null, error: "Unauthorized" as const };
-  const { role, permissions } = await getMyPermissions();
-  if (!isAllowed(role, permissions, "visual", "listing-score")) return { session: null, error: "Forbidden" as const };
+  const denied = await requireItemEdit("visual", "listing-score");
+  if (denied) return { session: null, error: denied };
   return { session, error: null };
 }
 

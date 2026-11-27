@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { CANONICAL_SLOTS, MAX_SLOT_AMOUNT } from "@/lib/ppc-daily-cap-constants";
 
 export interface CountryConfig {
@@ -21,6 +22,15 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { session: null, error: "Unauthorized" as const };
   return { session, error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireStaff();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "ppc-top-up");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
 }
 
 /**
@@ -129,7 +139,7 @@ export async function updateCountrySettings(
   countryCode: string,
   updates: { enabled?: boolean; resetTime?: string }
 ): Promise<{ data: CountryConfig | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (updates.enabled === undefined && updates.resetTime === undefined) {
@@ -163,7 +173,7 @@ export async function updateScheduleSlots(
   countryCode: string,
   changes: { slotTime: string; amount: number }[]
 ): Promise<{ data: { updated: number } | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (changes.length === 0) return { data: { updated: 0 }, error: null };

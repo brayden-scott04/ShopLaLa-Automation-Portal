@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { assertItemAccess } from "@/lib/permissions";
+import { ItemAccessProvider } from "@/components/item-access";
 import { SPONSORED_BRANDS_UPLOAD_ENABLED } from "@/lib/features";
 
 export default async function SponsoredBrandsUploadLayout({
@@ -8,6 +9,6 @@ export default async function SponsoredBrandsUploadLayout({
   children: React.ReactNode;
 }) {
   if (!SPONSORED_BRANDS_UPLOAD_ENABLED) notFound();
-  await assertItemAccess("marketOps", "sponsored-brands-upload");
-  return <>{children}</>;
+  const level = await assertItemAccess("marketOps", "sponsored-brands-upload");
+  return <ItemAccessProvider level={level}>{children}</ItemAccessProvider>;
 }

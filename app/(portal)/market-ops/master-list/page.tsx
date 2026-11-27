@@ -64,6 +64,7 @@ import {
   type MissingAmazonSku,
   type ExistingAmazonSku,
 } from "@/lib/actions/sku-list";
+import { useCanEdit } from "@/components/item-access";
 import { fetchSkuDetail } from "@/lib/actions/pricing-update";
 import { getPriceForSku } from "@/lib/actions/product-prices";
 import { formatRmb } from "@/lib/product-prices";
@@ -134,6 +135,7 @@ function RegionPicker({
 }
 
 export default function MasterListPage() {
+  const canEdit = useCanEdit();
   const [skus, setSkus] = useState<Sku[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -251,6 +253,7 @@ export default function MasterListPage() {
                   ? `${skus.length} SKU${skus.length === 1 ? "" : "s"} in the master list`
                   : `${inRegion.length} of ${skus.length} SKUs`}
             </CardDescription>
+            {canEdit && (
             <CardAction className="flex gap-2">
               <button onClick={() => setPullOpen(true)} className={secondaryBtn}>
                 Pull from Amazon
@@ -262,6 +265,7 @@ export default function MasterListPage() {
                 + Add SKUs
               </button>
             </CardAction>
+            )}
           </CardHeader>
           <CardContent>
             {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
@@ -289,7 +293,7 @@ export default function MasterListPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
-                  <p className="text-xs text-muted-foreground">
+                  <p className={`text-xs text-muted-foreground ${canEdit ? "" : "hidden"}`}>
                     {isFiltering
                       ? "Clear the filter to drag SKUs into a new order."
                       : "Drag the handle to reorder — the order is saved automatically."}
@@ -309,7 +313,8 @@ export default function MasterListPage() {
                         <SortableSkuRow
                           key={s.id}
                           sku={s}
-                          dragDisabled={isFiltering}
+                          dragDisabled={isFiltering || !canEdit}
+                          readOnly={!canEdit}
                           onSelect={() => setSelected(s)}
                           onDelete={() => handleDelete(s)}
                           onRegionsChange={(regions) => handleRegionsChange(s, regions)}
@@ -351,12 +356,14 @@ export default function MasterListPage() {
 function SortableSkuRow({
   sku,
   dragDisabled,
+  readOnly,
   onSelect,
   onDelete,
   onRegionsChange,
 }: {
   sku: Sku;
   dragDisabled: boolean;
+  readOnly: boolean;
   onSelect: () => void;
   onDelete: () => void;
   onRegionsChange: (regions: SkuRegion[]) => void;
@@ -385,12 +392,14 @@ function SortableSkuRow({
         dragDisabled ? "cursor-default" : "cursor-grab touch-none active:cursor-grabbing"
       } ${isDragging ? "z-10 shadow-md" : ""}`}
     >
-      <span
-        aria-hidden
-        className={`-ml-1 shrink-0 text-muted-foreground ${dragDisabled ? "opacity-30" : ""}`}
-      >
-        <GripVertical className="size-4" />
-      </span>
+      {!readOnly && (
+        <span
+          aria-hidden
+          className={`-ml-1 shrink-0 text-muted-foreground ${dragDisabled ? "opacity-30" : ""}`}
+        >
+          <GripVertical className="size-4" />
+        </span>
+      )}
       <button
         onClick={onSelect}
         className={`min-w-0 flex-1 truncate text-left font-mono hover:underline ${
@@ -399,10 +408,12 @@ function SortableSkuRow({
       >
         {sku.sku}
       </button>
-      <RegionTag regions={sku.regions} onChange={onRegionsChange} />
-      <button onClick={onDelete} className="ml-1 shrink-0 text-destructive hover:underline">
-        Remove
-      </button>
+      <RegionTag regions={sku.regions} readOnly={readOnly} onChange={onRegionsChange} />
+      {!readOnly && (
+        <button onClick={onDelete} className="ml-1 shrink-0 text-destructive hover:underline">
+          Remove
+        </button>
+      )}
     </div>
   );
 }
@@ -410,11 +421,30 @@ function SortableSkuRow({
 /** The row's region badges; click to tick/untick regions. */
 function RegionTag({
   regions,
+  readOnly,
   onChange,
 }: {
   regions: SkuRegion[];
+  readOnly?: boolean;
   onChange: (regions: SkuRegion[]) => void;
 }) {
+  if (readOnly) {
+    return (
+      <span className="flex shrink-0 items-center gap-1 px-1 py-0.5">
+        {regions.length === 0 ? (
+          <span className="rounded border border-dashed border-border px-1.5 py-0.5 text-xs text-muted-foreground">
+            Uncategorised
+          </span>
+        ) : (
+          regions.map((r) => (
+            <span key={r} className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+              {SKU_REGION_LABELS[r]}
+            </span>
+          ))
+        )}
+      </span>
+    );
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger

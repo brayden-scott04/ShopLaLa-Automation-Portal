@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, Pencil, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { editTaskUpdate, type TaskProgressUpdate } from "@/lib/actions/tasks";
+import { addTaskUpdate, editTaskUpdate, type TaskProgressUpdate } from "@/lib/actions/tasks";
 import { MAX_TASK_UPDATE_LENGTH } from "@/lib/tasks-constants";
 
 /** "1,234 / 5,000" under a text box; shown once the text passes 80% of the limit. */
@@ -42,7 +42,13 @@ export function TaskUpdates({
   onDraftChange,
   onEdited,
   onMarkRead,
+  taskId,
+  onPosted,
 }: {
+  /** Needed for "Post update". */
+  taskId?: string;
+  /** Shows "Post update", which posts the draft straight away without saving the rest of the dialog. */
+  onPosted?: (update: TaskProgressUpdate) => void;
   updates: TaskProgressUpdate[];
   me: string;
   unreadIds: string[];
@@ -62,6 +68,21 @@ export function TaskUpdates({
     setError(null);
     setEditingId(u.id);
     setEditText(u.body);
+  }
+
+  /** Posts the draft on its own, leaving the dialog open and the rest of the form unsaved. */
+  function postDraft() {
+    if (!taskId || !onPosted) return;
+    setError(null);
+    startTransition(async () => {
+      const result = await addTaskUpdate(taskId, draft);
+      if (result.error || !result.data) {
+        setError(result.error ?? "Failed to add update");
+        return;
+      }
+      onPosted(result.data);
+      onDraftChange("");
+    });
   }
 
   function saveEdit(id: string) {
@@ -85,11 +106,18 @@ export function TaskUpdates({
         value={draft}
         onChange={(e) => onDraftChange(e.target.value)}
         maxLength={MAX_TASK_UPDATE_LENGTH}
-        placeholder="What's the latest on this task? It's posted when you click Save."
+        placeholder="What's the latest on this task? Click Post update to post it now, or it's posted when you click Save."
         // Drag the bottom-right corner to make it taller; it also grows with the text.
         className="field-sizing-content min-h-24 max-h-[60vh] resize-y"
       />
       <CharCount length={draft.length} max={MAX_TASK_UPDATE_LENGTH} />
+      {onPosted && (
+        <div className="flex justify-end">
+          <Button size="xs" variant="outline" onClick={postDraft} disabled={isPending || !draft.trim()}>
+            <Send /> Post update
+          </Button>
+        </div>
+      )}
 
       {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 

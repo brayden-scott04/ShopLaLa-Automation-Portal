@@ -1,4 +1,5 @@
 import { assertItemAccess } from "@/lib/permissions";
+import { ItemAccessProvider } from "@/components/item-access";
 
 // "Pull from Amazon" walks every listing in a marketplace (~40s for US when functions ran in
 // iad1). Functions now run in Tokyo (hnd1, next to Supabase -- see vercel.json), so each of its
@@ -11,6 +12,6 @@ export default async function MasterListLayout({
 }: {
   children: React.ReactNode;
 }) {
-  await assertItemAccess("marketOps", "master-list");
-  return <>{children}</>;
+  const level = await assertItemAccess("marketOps", "master-list");
+  return <ItemAccessProvider level={level}>{children}</ItemAccessProvider>;
 }

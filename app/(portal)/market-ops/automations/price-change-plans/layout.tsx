@@ -1,4 +1,5 @@
 import { assertItemAccess } from "@/lib/permissions";
+import { ItemAccessProvider } from "@/components/item-access";
 
 // The page's server actions call SP-API directly (getSkuPricing / getSkuDetail: batched pricing
 // calls plus one Listings call per SKU). Functions run in Tokyo (hnd1, see vercel.json) and the
@@ -10,6 +11,6 @@ export default async function PriceChangePlansLayout({
 }: {
   children: React.ReactNode;
 }) {
-  await assertItemAccess("marketOps", "price-change-plans");
-  return <>{children}</>;
+  const level = await assertItemAccess("marketOps", "price-change-plans");
+  return <ItemAccessProvider level={level}>{children}</ItemAccessProvider>;
 }

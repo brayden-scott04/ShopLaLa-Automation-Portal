@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { CANONICAL_SLOTS, todaySgt, currentSlotSgt } from "@/lib/ppc-daily-cap-constants";
 import {
   ACOS_BAND_KEYS,
@@ -49,6 +50,15 @@ async function requireStaff() {
   return { session, error: null };
 }
 
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireStaff();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "ppc-top-up");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
+}
+
 export async function listAcosManualTopUps(
   countryCode: string,
   metric: AcosMetric
@@ -76,7 +86,7 @@ export async function createAcosManualTopUp(
   slotTime: string,
   amount: number
 ): Promise<{ data: AcosManualTopUp | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!ACOS_METRIC_KEYS.includes(metric)) {
@@ -160,7 +170,7 @@ export async function createAcosManualTopUp(
 export async function cancelAcosManualTopUp(
   id: string
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();

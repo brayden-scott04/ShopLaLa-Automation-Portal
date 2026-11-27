@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
-import { getMyPermissions } from "@/lib/permissions";
+import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
 import { isAllowed } from "@/lib/roles";
 import { SHORT_NAME_MAX } from "@/lib/partners-constants";
 import {
@@ -39,6 +39,15 @@ async function requireProductsAccess() {
     return { session: null, error: "Forbidden" as const };
   }
   return { session, error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireProductsAccess();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "products");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
 }
 
 function cleanPrice(price: number | null): { price: number | null; error: string | null } {
@@ -144,8 +153,8 @@ export async function getPriceForSku(
 }
 
 export async function setProductPrice(id: string, price: number | null): Promise<Result<null>> {
-  const { session, error } = await requireProductsAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
   const { price: clean, error: priceError } = cleanPrice(price);
   if (priceError) return { data: null, error: priceError };
 
@@ -159,8 +168,8 @@ export async function setProductPrice(id: string, price: number | null): Promise
 }
 
 export async function setProductDetails(id: string, changes: Partial<ProductDetails>): Promise<Result<null>> {
-  const { session, error } = await requireProductsAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
   const { details, error: detailError } = cleanDetails(changes);
   if (detailError) return { data: null, error: detailError };
 
@@ -174,8 +183,8 @@ export async function setProductDetails(id: string, changes: Partial<ProductDeta
 }
 
 export async function setProductFactory(id: string, partnerId: string | null): Promise<Result<null>> {
-  const { session, error } = await requireProductsAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
 
   const service = createServiceClient();
   const { error: dbError } = await service
@@ -191,8 +200,8 @@ export async function addProductPrice(
   partnerId: string | null,
   price: number | null
 ): Promise<Result<null>> {
-  const { session, error } = await requireProductsAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
 
   const trimmed = sku.trim();
   if (!trimmed) return { data: null, error: "Enter a SKU" };
@@ -224,7 +233,7 @@ export async function addProductPrice(
 }
 
 export async function deleteProductPrice(id: string): Promise<Result<null>> {
-  const { error } = await requireProductsAccess();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -235,7 +244,7 @@ export async function deleteProductPrice(id: string): Promise<Result<null>> {
 
 /** Reads the first sheet and diffs it against the current list. Writes nothing. */
 export async function parsePriceExcel(formData: FormData): Promise<Result<PriceImportPreview>> {
-  const { error } = await requireProductsAccess();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const file = formData.get("file");
@@ -299,8 +308,8 @@ export async function parsePriceExcel(formData: FormData): Promise<Result<PriceI
  * SKUs missing from the file keep their current price.
  */
 export async function importProductPrices(rows: PriceSheetRow[]): Promise<Result<{ written: number }>> {
-  const { session, error } = await requireProductsAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
   if (!Array.isArray(rows) || rows.length === 0) return { data: null, error: "Nothing to import" };
 
   const service = createServiceClient();

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { cn } from "@/lib/utils";
+import { useCanEdit } from "@/components/item-access";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardAction } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -109,12 +111,13 @@ export function BrandLibrarySection({
     return brands.find((b) => b.id === id)?.name ?? "Unknown brand";
   }
 
+  const canEdit = useCanEdit();
   return (
     <Card>
       <CardHeader className="grid-cols-1! sm:grid-cols-[1fr_auto]!">
         <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
-        <CardAction>
+        <CardAction className={canEdit ? undefined : "hidden"}>
           <Button
             variant="outline"
             size="sm"
@@ -141,7 +144,7 @@ export function BrandLibrarySection({
                   <Badge variant="outline">{brandName(item.brand_id)}</Badge>
                   <span className="truncate font-mono text-xs text-muted-foreground">{item.value}</span>
                 </div>
-                <div className="flex shrink-0 gap-1">
+                <div className={cn("flex shrink-0 gap-1", !canEdit && "hidden")}>
                   <Button variant="ghost" size="xs" onClick={() => openEdit(item)}>
                     Edit
                   </Button>

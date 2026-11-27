@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { CalendarSummary } from "@/lib/actions/calendar";
 import { HOLIDAYS_CALENDAR_ID, SHARED_CALENDAR_ID } from "@/lib/calendar-constants";
+import { useCanEdit } from "@/components/item-access";
 
 export function CalendarSidebar({
   calendars,
@@ -32,6 +33,7 @@ export function CalendarSidebar({
   onDelete: (cal: CalendarSummary) => void;
   onManageAccess: (cal: CalendarSummary) => void;
 }) {
+  const canEdit = useCanEdit();
   const allSelected = calendars.length > 0 && calendars.every((c) => selectedIds.has(c.id));
 
   // A horizontal bar above the calendar (it used to be a left column), so the grid gets the full width.
@@ -60,7 +62,7 @@ export function CalendarSidebar({
                   {cal.myRole === "editor" ? "Shared · Editor" : "Shared · View"}
                 </Badge>
               )}
-              {cal.myRole === "owner" && (
+              {cal.myRole === "owner" && canEdit && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
@@ -100,9 +102,11 @@ export function CalendarSidebar({
             {allSelected ? "Clear all" : "Select all"}
           </Button>
         )}
-        <Button size="icon-sm" variant="outline" onClick={onCreateNew} title="New calendar">
-          <Plus />
-        </Button>
+        {canEdit && (
+          <Button size="icon-sm" variant="outline" onClick={onCreateNew} title="New calendar">
+            <Plus />
+          </Button>
+        )}
       </div>
     </div>
   );

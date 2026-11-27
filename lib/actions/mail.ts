@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import nodemailer from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer";
+import { emailHtmlToText, sanitizeEmailHtml, textToEmailHtml } from "@/lib/mail-html";
 import { getSession } from "@/lib/session";
-import { getMyPermissions } from "@/lib/permissions";
-import { isAllowed } from "@/lib/roles";
+import { requireItemEdit } from "@/lib/permissions";
 
 const TITAN_HOST = "imap.secureserver.net";
 const TITAN_PORT = 993;
@@ -116,6 +117,12 @@ export interface SendMailInput {
   uid: number;
   mode: MailComposeMode;
   body: string;
+  /**
+   * Optional rich-text version of `body` from the inline composer. Sanitized
+   * server-side (lib/mail-html.ts); when present the mail goes out as
+   * multipart/alternative with `body` as the plain-text part.
+   */
+  html?: string;
   /** Forward only — required. Ignored for reply/replyAll (computed server-side). */
   to?: string[];
   /** Forward only, optional. */
@@ -144,8 +151,9 @@ interface ThreadNode {
  * Emails are rendered as plain text only (never dangerouslySetInnerHTML) since
  * message HTML is attacker-controlled input. When a message has no text/plain
  * part, fall back to a crude tag-strip of the HTML — safe because it still
- * renders as an escaped text node, never as markup. Replies/forwards compose
- * the same way — plain text only, no rich text editor.
+ * renders as an escaped text node, never as markup. Outgoing replies/forwards
+ * may carry sanitized HTML from the inline rich-text composer (see
+ * lib/mail-html.ts), but that HTML is only sent, never rendered here.
  */
 function htmlToPlainText(html: string): string {
   return html
@@ -593,15 +601,13 @@ async function folderPath(client: ImapFlow, accountId: MailAccountId, folder: Ma
 }
 
 /**
- * Trash / restore change the mailbox, so they re-check the same item access the
- * page's layout.tsx guard enforces (server actions are callable on their own).
+ * Send / trash / restore change the mailbox, so they re-check the page's access
+ * (server actions are callable on their own) and need edit, not just view, access.
  */
 async function requireInboxAccess(): Promise<string | null> {
   const session = await getSession();
   if (!session) return "Unauthorized";
-  const { role, permissions } = await getMyPermissions();
-  if (!isAllowed(role, permissions, "others", "company-inbox")) return "Forbidden";
-  return null;
+  return requireItemEdit("others", "company-inbox");
 }
 
 async function listMailEmailsImpl(
@@ -934,7 +940,8 @@ async function sendMailReplyImpl(accountId: MailAccountId, input: SendMailInput)
   const auth = mailAuthFor(accountId);
   if (!auth) return { data: null, error: `${config.name} email is not configured`, warning: null };
 
-  const body = input.body.trim();
+  const bodyHtml = input.html ? sanitizeEmailHtml(input.html).trim() : "";
+  const body = (input.body.trim() || (bodyHtml ? emailHtmlToText(bodyHtml) : "")).trim();
   if (!body) return { data: null, error: "Message body cannot be empty", warning: null };
 
   let forwardTo: string[] = [];
@@ -1021,6 +1028,11 @@ async function sendMailReplyImpl(accountId: MailAccountId, input: SendMailInput)
           );
 
     const text = `${body}\n\n${quoted}`;
+    const quotedHtml =
+      input.mode === "forward"
+        ? `<div>---------- Forwarded message ---------<br>From: ${textToEmailHtml(originalFromLabel)}<br>Date: ${textToEmailHtml(originalDate)}<br>Subject: ${textToEmailHtml(originalSubject)}<br>To: ${textToEmailHtml(original.to.map((a) => `${a.name} <${a.address}>`).join(", "))}<br><br>${textToEmailHtml(originalText)}</div>`
+        : `<div>On ${textToEmailHtml(originalDate)}, ${textToEmailHtml(originalFromLabel)} wrote:<br></div><blockquote style="margin: 0 0 0 0.8ex; border-left: 1px solid #ccc; padding-left: 1ex">${textToEmailHtml(originalText)}</blockquote>`;
+    const html = bodyHtml ? `<div dir="ltr">${bodyHtml}</div><br>${quotedHtml}` : undefined;
     const messageIdDomain = auth.user.split("@")[1] || "lalagreen.com";
     const messageId = `<${randomUUID()}@${messageIdDomain}>`;
 
@@ -1045,6 +1057,7 @@ async function sendMailReplyImpl(accountId: MailAccountId, input: SendMailInput)
         cc: cc.length ? cc : undefined,
         subject,
         text,
+        html,
         messageId,
         inReplyTo: threading.inReplyTo,
         references: threading.references,
@@ -1070,16 +1083,30 @@ async function sendMailReplyImpl(accountId: MailAccountId, input: SendMailInput)
     let warning: string | null = null;
     if (!config.autoSavesSent) {
       try {
-        const raw = buildRawMessage({
-          from: auth.user,
-          to,
-          cc,
-          subject,
-          text,
-          messageId,
-          inReplyTo: threading.inReplyTo,
-          references: threading.references,
-        });
+        const raw = html
+          ? await new MailComposer({
+              from: auth.user,
+              to,
+              cc: cc.length ? cc : undefined,
+              subject,
+              text,
+              html,
+              messageId,
+              inReplyTo: threading.inReplyTo,
+              references: threading.references,
+            })
+              .compile()
+              .build()
+          : buildRawMessage({
+              from: auth.user,
+              to,
+              cc,
+              subject,
+              text,
+              messageId,
+              inReplyTo: threading.inReplyTo,
+              references: threading.references,
+            });
         const sentPath = await withMailClient(accountId, "sent", async (client) => {
           const path = await findSentMailbox(client, accountId);
           if (path) await client.append(path, raw, ["\\Seen"]);

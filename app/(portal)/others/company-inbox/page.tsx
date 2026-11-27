@@ -41,8 +41,9 @@ import {
   type MailListItem,
   type ThreadItem,
 } from "@/lib/actions/mail";
-import { ComposeDialog } from "./compose-dialog";
+import { useCanEdit } from "@/components/item-access";
 import { ThreadView } from "./thread-view";
+import { InlineReply, type InlineReplyHandle, type ReplyDraft } from "./inline-reply";
 
 const MAIL_ACTIONS: Record<
   MailAccountId,
@@ -103,6 +104,8 @@ function formatDate(iso: string): string {
 }
 
 export default function CompanyInboxPage() {
+  // View-only staff can read mail but not reply, forward, trash or restore it.
+  const canEdit = useCanEdit();
   const [accounts, setAccounts] = useState<MailAccountOption[]>([]);
   const [activeAccount, setActiveAccount] = useState<MailAccountId>("titan");
   const [activeFolder, setActiveFolder] = useState<MailFolder>("inbox");
@@ -118,7 +121,10 @@ export default function CompanyInboxPage() {
   const [isThreadLoading, setIsThreadLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const [composeMode, setComposeMode] = useState<MailComposeMode | null>(null);
+  // Unsent replies per thread, so clicking another email doesn't lose what was typed.
+  // A mutable map held in state (not a ref) so it can be read while rendering.
+  const [drafts] = useState(() => new Map<string, ReplyDraft>());
+  const inlineReplyRef = useRef<InlineReplyHandle | null>(null);
   const [sentNotice, setSentNotice] = useState<string | null>(null);
 
   const [isMoving, setIsMoving] = useState(false);
@@ -272,7 +278,6 @@ export default function CompanyInboxPage() {
     setDetailError(null);
     setIsDetailLoading(false);
     setIsThreadLoading(false);
-    setComposeMode(null);
     setSentNotice(null);
   }
 
@@ -359,6 +364,13 @@ export default function CompanyInboxPage() {
     loadMessages();
   }
 
+  function startReply(mode: MailComposeMode) {
+    inlineReplyRef.current?.start(mode);
+  }
+
+  const currentThread = selectedUid !== null ? threadKey(activeAccount, activeFolder, selectedUid) : null;
+  const unreadCount = inTrash ? 0 : messages.filter((m) => !m.seen).length;
+
   return (
     <>
       <PageHeader
@@ -424,103 +436,124 @@ export default function CompanyInboxPage() {
         )}
 
         {!listError && (
-          <div className="grid gap-4 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-            <div className="rounded-lg border border-border">
-              {isLoading ? (
-                <div className="flex flex-col gap-3 p-4">
-                  {Array.from({ length: 6 }).map((_, i) => (
-                    <div key={i} className="flex flex-col gap-2">
-                      <Skeleton className="h-4 w-3/4" />
-                      <Skeleton className="h-3 w-1/2" />
-                    </div>
-                  ))}
-                </div>
-              ) : messages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-                  {inTrash ? (
-                    <Trash2 className="size-8 text-muted-foreground" />
-                  ) : (
-                    <Inbox className="size-8 text-muted-foreground" />
-                  )}
-                  <p className="mt-4 text-sm font-medium text-foreground">
-                    No messages
-                  </p>
-                  <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-                    Nothing in the {activeLabel} {inTrash ? "Trash" : "inbox"} right now.
-                  </p>
-                </div>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {messages.map((msg) => (
-                    <li key={msg.uid}>
-                      <button
-                        type="button"
-                        onClick={() => openMessage(msg.uid)}
-                        className={cn(
-                          "flex w-full flex-col gap-0.5 px-4 py-3 text-left transition-colors hover:bg-muted/50",
-                          selectedUid === msg.uid && "bg-muted",
-                          !msg.seen && !inTrash && "font-semibold"
-                        )}
-                      >
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm text-foreground">
-                            {msg.from}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                            {msg.replied && (
-                              <span title="Replied">
-                                <CircleCheck className="size-3.5 text-primary" />
-                              </span>
+          <div className="grid gap-4 md:h-[calc(100dvh-15rem)] md:min-h-[560px] md:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+            <div className="flex max-h-[70vh] min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-background md:max-h-none">
+              <div className="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{inTrash ? "Trash" : "Inbox"}</span>
+                {!isLoading && (
+                  <span>
+                    {messages.length} {messages.length === 1 ? "conversation" : "conversations"}
+                    {unreadCount > 0 && ` · ${unreadCount} unread`}
+                  </span>
+                )}
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {isLoading ? (
+                  <div className="flex flex-col gap-3 p-4">
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div key={i} className="flex flex-col gap-2">
+                        <Skeleton className="h-4 w-3/4" />
+                        <Skeleton className="h-3 w-1/2" />
+                      </div>
+                    ))}
+                  </div>
+                ) : messages.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                    {inTrash ? (
+                      <Trash2 className="size-8 text-muted-foreground" />
+                    ) : (
+                      <Inbox className="size-8 text-muted-foreground" />
+                    )}
+                    <p className="mt-4 text-sm font-medium text-foreground">No messages</p>
+                    <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                      Nothing in the {activeLabel} {inTrash ? "Trash" : "inbox"} right now.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {messages.map((msg) => {
+                      const unread = !msg.seen && !inTrash;
+                      const selected = selectedUid === msg.uid;
+                      return (
+                        <li key={msg.uid}>
+                          <button
+                            type="button"
+                            onClick={() => openMessage(msg.uid)}
+                            className={cn(
+                              "relative flex w-full flex-col gap-0.5 py-2.5 pr-4 pl-6 text-left transition-shadow hover:z-10 hover:shadow-md",
+                              unread ? "bg-background" : "bg-muted/40",
+                              selected && "bg-primary/10"
                             )}
-                            {formatDate(msg.date)}
-                          </span>
-                        </span>
-                        <span className="truncate text-sm text-muted-foreground">
-                          {msg.subject}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                          >
+                            {unread && (
+                              <span className="absolute top-1/2 left-2 size-2 -translate-y-1/2 rounded-full bg-primary" />
+                            )}
+                            {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-primary" />}
+                            <span className="flex items-center justify-between gap-2">
+                              <span
+                                className={cn(
+                                  "truncate text-sm",
+                                  unread ? "font-bold text-foreground" : "text-foreground/80"
+                                )}
+                              >
+                                {msg.from}
+                              </span>
+                              <span
+                                className={cn(
+                                  "flex shrink-0 items-center gap-1 text-xs",
+                                  unread ? "font-bold text-foreground" : "text-muted-foreground"
+                                )}
+                              >
+                                {msg.replied && (
+                                  <span title="Replied">
+                                    <CircleCheck className="size-3.5 text-primary" />
+                                  </span>
+                                )}
+                                {formatDate(msg.date)}
+                              </span>
+                            </span>
+                            <span
+                              className={cn(
+                                "truncate text-sm",
+                                unread ? "font-semibold text-foreground" : "text-muted-foreground"
+                              )}
+                            >
+                              {msg.subject || "(no subject)"}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             </div>
 
-            <div className="min-w-0 overflow-hidden rounded-lg border border-border p-6">
+            <div className="flex min-h-[420px] min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-background">
               {!selectedUid ? (
-                <div className="flex h-full flex-col items-center justify-center text-center text-muted-foreground">
+                <div className="flex flex-1 flex-col items-center justify-center text-center text-muted-foreground">
                   <Mail className="size-8" />
                   <p className="mt-4 text-sm">Select a message to read it</p>
                 </div>
               ) : isDetailLoading ? (
-                <div className="flex flex-col gap-3">
-                  <Skeleton className="h-5 w-2/3" />
+                <div className="flex flex-col gap-3 p-6">
+                  <Skeleton className="h-6 w-2/3" />
                   <Skeleton className="h-3 w-1/3" />
                   <Skeleton className="mt-4 h-4 w-full" />
                   <Skeleton className="h-4 w-full" />
                   <Skeleton className="h-4 w-2/3" />
                 </div>
               ) : detailError ? (
-                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                <div className="m-6 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                   {detailError}
                 </div>
               ) : anchor && thread ? (
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <h2 className="text-base font-semibold break-words text-foreground">
-                        {anchor.subject}
-                      </h2>
-                      <p className="mt-1 text-sm break-words text-muted-foreground">
-                        {anchor.from}
-                        {anchor.fromAddress && ` <${anchor.fromAddress}>`}
-                        {" · "}
-                        {new Date(anchor.date).toLocaleString()}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 gap-2">
+                <>
+                  {canEdit && (
+                    <div className="flex items-center gap-1 border-b border-border px-4 py-1.5">
                       {inTrash ? (
                         <Button
-                          variant="outline"
+                          variant="ghost"
                           size="sm"
                           disabled={isMoving}
                           onClick={() => handleRestore(activeAccount, selectedUid)}
@@ -531,76 +564,99 @@ export default function CompanyInboxPage() {
                       ) : (
                         <>
                           <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={!anchor.fromAddress}
-                            onClick={() => setComposeMode("reply")}
-                          >
-                            <Reply className="size-4" />
-                            Reply
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={!anchor.fromAddress}
-                            onClick={() => setComposeMode("replyAll")}
-                          >
-                            <ReplyAll className="size-4" />
-                            Reply All
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setComposeMode("forward")}
-                          >
-                            <Forward className="size-4" />
-                            Forward
-                          </Button>
-                          <Button
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
                             disabled={isMoving}
                             onClick={handleTrash}
                             title="Move to Trash"
-                            className="text-destructive hover:text-destructive"
+                            className="text-muted-foreground hover:text-destructive"
                           >
                             <Trash2 className="size-4" />
-                            {isMoving ? "Moving…" : "Trash"}
+                            {isMoving ? "Moving…" : "Delete"}
                           </Button>
+                          <span className="ml-auto flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={!anchor.fromAddress}
+                              onClick={() => startReply("reply")}
+                              title="Reply"
+                              className="text-muted-foreground"
+                            >
+                              <Reply className="size-4" />
+                              <span className="hidden lg:inline">Reply</span>
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={!anchor.fromAddress}
+                              onClick={() => startReply("replyAll")}
+                              title="Reply all"
+                              className="text-muted-foreground"
+                            >
+                              <ReplyAll className="size-4" />
+                              <span className="hidden lg:inline">Reply all</span>
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => startReply("forward")}
+                              title="Forward"
+                              className="text-muted-foreground"
+                            >
+                              <Forward className="size-4" />
+                              <span className="hidden lg:inline">Forward</span>
+                            </Button>
+                          </span>
                         </>
                       )}
                     </div>
+                  )}
+
+                  <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
+                    <h2 className="mb-4 text-xl break-words text-foreground">
+                      {anchor.subject || "(no subject)"}
+                    </h2>
+
+                    {sentNotice && (
+                      <div className="mb-4 rounded-md border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
+                        {sentNotice}
+                      </div>
+                    )}
+
+                    <ThreadView key={currentThread} items={thread} anchorUid={selectedUid} />
+                    {isThreadLoading && (
+                      <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                        <RefreshCw className="size-3 animate-spin" />
+                        Loading conversation…
+                      </p>
+                    )}
+
+                    {!inTrash && canEdit && currentThread && (
+                      <div className="mt-6">
+                        <InlineReply
+                          key={currentThread}
+                          ref={inlineReplyRef}
+                          send={MAIL_ACTIONS[activeAccount].send}
+                          detail={anchor}
+                          ownAddress={accounts.find((a) => a.id === activeAccount)?.label ?? ""}
+                          initialDraft={drafts.get(currentThread)}
+                          onDraftChange={(draft) => {
+                            if (draft) drafts.set(currentThread, draft);
+                            else drafts.delete(currentThread);
+                          }}
+                          onSent={handleSent}
+                        />
+                      </div>
+                    )}
                   </div>
-
-                  {sentNotice && (
-                    <div className="rounded-md border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
-                      {sentNotice}
-                    </div>
-                  )}
-
-                  <ThreadView items={thread} anchorUid={selectedUid} />
-                  {isThreadLoading && (
-                    <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <RefreshCw className="size-3 animate-spin" />
-                      Loading conversation…
-                    </p>
-                  )}
-                </div>
+                </>
               ) : null}
             </div>
           </div>
         )}
       </div>
-
-      {!inTrash && (
-        <ComposeDialog
-          send={MAIL_ACTIONS[activeAccount].send}
-          mode={composeMode}
-          detail={anchor}
-          onClose={() => setComposeMode(null)}
-          onSent={handleSent}
-        />
-      )}
     </>
   );
 }
+

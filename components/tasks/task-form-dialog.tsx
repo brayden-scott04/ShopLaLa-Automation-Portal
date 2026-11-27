@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CheckCheck, Eye, Pencil } from "lucide-react";
+import { AlertTriangle, CheckCheck, Eye, Lock, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
@@ -31,6 +32,8 @@ interface TaskFormDialogProps {
   onSave: (input: TrackedTaskInput) => void;
   /** Fired when one of your updates is edited in place, so the list can refresh without a reload. */
   onUpdateEdited?: (taskId: string, update: TaskProgressUpdate) => void;
+  /** Fired when "Post update" posts the draft on its own (the dialog stays open, nothing else is saved). */
+  onUpdatePosted?: (taskId: string, update: TaskProgressUpdate) => void;
   /** "Acknowledge task" for the current user. */
   onAcknowledge?: (task: Task, acknowledged: boolean) => void;
   /** "Mark updates read" for the current user. */
@@ -89,6 +92,7 @@ function TaskFormInner({
   error,
   onSave,
   onUpdateEdited,
+  onUpdatePosted,
   onAcknowledge,
   onUpdatesRead,
 }: TaskFormDialogProps) {
@@ -100,12 +104,15 @@ function TaskFormInner({
   const [priority, setPriority] = useState(task?.priority ?? 3);
   const [assignees, setAssignees] = useState<string[]>(task?.assignees ?? [currentUser]);
   const [editors, setEditors] = useState<string[]>(task?.editors ?? []);
+  const [personal, setPersonal] = useState(task?.personal ?? false);
   const [draft, setDraft] = useState("");
 
   const owner = task?.owner ?? currentUser;
   const canEdit = task ? task.canEdit : true;
   const canManageEditors = task ? task.canManageEditors : true;
   const others = assignees.filter((u) => u !== owner);
+  // Saving a shared task as personal takes everyone else off it.
+  const losingAccess = personal && !task?.personal ? (task?.assignees ?? []).filter((u) => u !== owner) : [];
 
   function toggleAssignee(username: string) {
     const adding = !assignees.includes(username);
@@ -126,8 +133,10 @@ function TaskFormInner({
       date: date || null,
       dueDate: dueDate || null,
       priority,
-      assignees,
-      editors: editors.filter((u) => assignees.includes(u) && u !== owner),
+      personal,
+      // A personal task keeps only the owner (if they ticked themselves).
+      assignees: personal ? assignees.filter((u) => u === owner) : assignees,
+      editors: personal ? [] : editors.filter((u) => assignees.includes(u) && u !== owner),
       update: draft,
     });
   }
@@ -196,6 +205,30 @@ function TaskFormInner({
             </div>
           </div>
 
+          {canManageEditors && (
+            <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+              <label className="flex cursor-pointer items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <Lock className="size-4 text-muted-foreground" aria-hidden />
+                  Personal task
+                </span>
+                <Switch checked={personal} onCheckedChange={(checked) => setPersonal(checked)} />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {personal
+                  ? "Only you can see this task. It has no assignees and doesn't appear on your profile's Current tasks & projects."
+                  : "Switch on to keep this task to yourself. Nobody else will see it, including admins and leaders on your profile."}
+              </p>
+              {losingAccess.length > 0 && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  Saving will remove {losingAccess.join(", ")} from this task.
+                </p>
+              )}
+            </div>
+          )}
+
+          {!personal && (
+          <>
           <div className="space-y-1.5">
             <Label>Assignees</Label>
             <p className="text-xs text-muted-foreground">
@@ -269,6 +302,8 @@ function TaskFormInner({
               </p>
             )}
           </div>
+          </>
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="task-notes">Notes</Label>
@@ -292,6 +327,8 @@ function TaskFormInner({
               draft={draft}
               onDraftChange={setDraft}
               onEdited={(u) => onUpdateEdited?.(task.id, u)}
+              taskId={task.id}
+              onPosted={onUpdatePosted ? (u) => onUpdatePosted(task.id, u) : undefined}
               onMarkRead={task.canReadUpdates ? () => onUpdatesRead?.(task, true) : undefined}
             />
           )}

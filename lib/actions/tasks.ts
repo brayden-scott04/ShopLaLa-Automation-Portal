@@ -2,6 +2,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { canManageProfiles } from "@/lib/roles";
 import { MAX_TASK_TITLE_LENGTH, MAX_TASK_NOTES_LENGTH, MAX_TASK_UPDATE_LENGTH } from "@/lib/tasks-constants";
 import { notify, pushChange } from "@/lib/notify";
 import { PING_COOLDOWN_MS, taskLink, type NotificationChange, type NotificationKind } from "@/lib/notifications-constants";
@@ -14,6 +15,8 @@ export interface Task {
   dueDate: string | null;
   priority: number;
   done: boolean;
+  /** Visible to the owner only: no assignees, and left off the person's profile. */
+  personal: boolean;
   owner: string;
   assignees: string[];
   /** Assignees allowed to edit the task's fields. The owner always can and isn't listed here. */
@@ -69,6 +72,8 @@ export interface TrackedTaskInput {
   date: string | null;
   dueDate: string | null;
   priority: number;
+  /** Owner only: make the task personal. Personal tasks drop every assignee but the owner. */
+  personal: boolean;
   assignees: string[];
   /** Assignees with edit access. Only applied when the caller is the owner. */
   editors: string[];
@@ -84,12 +89,13 @@ type TaskRow = {
   due_date: string | null;
   priority: number;
   done: boolean;
+  is_personal: boolean;
   owner_username: string;
   owner_read_at: string | null;
   created_at: string;
 };
 
-const TASK_COLUMNS = "id, title, notes, task_date, due_date, priority, done, owner_username, owner_read_at, created_at";
+const TASK_COLUMNS = "id, title, notes, task_date, due_date, priority, done, is_personal, owner_username, owner_read_at, created_at";
 const UPDATE_COLUMNS = "id, username, body, created_at, edited_at";
 const ASSIGNEE_COLUMNS = "task_id, username, acknowledged_at, updates_read_at, can_edit";
 
@@ -136,11 +142,13 @@ type AssigneeRow = {
 
 function toTask(
   row: TaskRow,
-  links: AssigneeRow[],
+  allLinks: AssigneeRow[],
   updates: TaskProgressUpdate[],
   username: string
 ): Task {
   const isOwner = row.owner_username === username;
+  // A personal task is the owner's alone, even if an assignee row was somehow left behind.
+  const links = row.is_personal ? allLinks.filter((l) => l.username === row.owner_username) : allLinks;
   const assignees = links.map((l) => l.username);
   const mine = links.find((l) => l.username === username);
   const canAcknowledge = !isOwner && mine !== undefined;
@@ -157,6 +165,7 @@ function toTask(
     dueDate: row.due_date,
     priority: row.priority,
     done: row.done,
+    personal: row.is_personal,
     owner: row.owner_username,
     assignees,
     editors: links.filter((l) => l.can_edit && l.username !== row.owner_username).map((l) => l.username),
@@ -175,13 +184,18 @@ function toTask(
     canReadUpdates,
     needsAttention: needsAck || unread.length > 0,
     createdAt: row.created_at,
-    // Visible only to owner + assignees — admins included, no override.
+    // Visible only to owner + assignees (personal: owner only). Admins included, no override.
     canView: isOwner || mine !== undefined,
     canEdit: isOwner || mine?.can_edit === true,
     canManageEditors: isOwner,
     canMarkDone: isOwner,
     canDelete: isOwner,
   };
+}
+
+/** A personal task keeps only its owner (if they ticked themselves); everyone else is dropped. */
+function assigneesFor(input: Pick<TrackedTaskInput, "personal" | "assignees">, owner: string): string[] {
+  return input.personal ? input.assignees.filter((u) => u.toLowerCase() === owner) : input.assignees;
 }
 
 type AssigneeDiff = { error: string | null; added: string[]; removed: string[] };
@@ -322,6 +336,78 @@ export async function listTasks(): Promise<{ data: Task[] | null; error: string 
   return { data: tasks, error: null };
 }
 
+/** One row of the "Current tasks & projects" list on /team/<username>. */
+export interface ProfileTask {
+  id: string;
+  title: string;
+  priority: number;
+  done: boolean;
+  dueDate: string | null;
+  owner: string;
+  /** Assignees other than the profile's person and the owner. */
+  workingWith: string[];
+}
+
+/**
+ * Every non-personal task `username` owns or is assigned to, for their profile page. Admins and
+ * leaders only (`canManageProfiles`), so this deliberately overrides the owner/assignee privacy
+ * rule above. Personal tasks never leave their owner's own Tasks page.
+ */
+export async function listProfileTasks(username: string): Promise<{ data: ProfileTask[] | null; error: string | null }> {
+  const session = await getSession();
+  if (!session) return { data: null, error: "Unauthorized" };
+  if (!canManageProfiles(session.role)) return { data: null, error: "Forbidden" };
+  // Goes into a PostgREST or() filter below, so it must be a plain staff username.
+  if (!/^[a-z0-9_-]{3,32}$/.test(username)) return { data: null, error: "Not found" };
+  const db = createServiceClient();
+
+  const { data: mine, error: mineError } = await db.from("task_assignees").select("task_id").eq("username", username);
+  if (mineError) return { data: null, error: mineError.message };
+  const assignedIds = (mine ?? []).map((r) => r.task_id as string);
+
+  let query = db
+    .from("tasks")
+    .select("id, title, priority, done, due_date, owner_username")
+    .eq("is_personal", false);
+  query = assignedIds.length
+    ? query.or(`owner_username.eq.${username},id.in.(${assignedIds.join(",")})`)
+    : query.eq("owner_username", username);
+  const { data: rows, error } = await query;
+  if (error) return { data: null, error: error.message };
+  const tasks = (rows ?? []) as {
+    id: string;
+    title: string;
+    priority: number;
+    done: boolean;
+    due_date: string | null;
+    owner_username: string;
+  }[];
+  if (tasks.length === 0) return { data: [], error: null };
+
+  const { data: links, error: linkError } = await db
+    .from("task_assignees")
+    .select("task_id, username")
+    .in("task_id", tasks.map((t) => t.id));
+  if (linkError) return { data: null, error: linkError.message };
+
+  return {
+    data: tasks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      priority: t.priority,
+      done: t.done,
+      dueDate: t.due_date,
+      owner: t.owner_username,
+      // The owner has their own column, so only the other assignees are listed here.
+      workingWith: (links ?? [])
+        .filter((l) => l.task_id === t.id)
+        .map((l) => l.username as string)
+        .filter((u) => u !== username && u !== t.owner_username),
+    })),
+    error: null,
+  };
+}
+
 export async function createTrackedTask(input: TrackedTaskInput): Promise<{ data: Task | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
@@ -337,13 +423,14 @@ export async function createTrackedTask(input: TrackedTaskInput): Promise<{ data
       task_date: input.date,
       due_date: input.dueDate,
       priority: input.priority,
+      is_personal: input.personal,
       owner_username: session.username,
     })
     .select(TASK_COLUMNS)
     .single();
   if (error || !row) return { data: null, error: error?.message ?? "Failed to create task" };
 
-  const assigned = await setAssignees(row.id, input.assignees, input.editors);
+  const assigned = await setAssignees(row.id, assigneesFor(input, session.username), input.editors);
   if (assigned.error) return { data: null, error: assigned.error };
 
   await notifyTask(
@@ -375,6 +462,9 @@ export async function updateTrackedTask(id: string, input: TrackedTaskInput): Pr
   if (!before) return { data: null, error: "Task not found" };
   if (!before.canEdit) return { data: null, error: `Only ${before.owner} and the people they allow can edit this task` };
 
+  // Only the owner switches a task personal; anyone else keeps it as it was.
+  const personal = before.canManageEditors ? input.personal : before.personal;
+
   const db = createServiceClient();
   const { error } = await db
     .from("tasks")
@@ -384,12 +474,17 @@ export async function updateTrackedTask(id: string, input: TrackedTaskInput): Pr
       task_date: input.date,
       due_date: input.dueDate,
       priority: input.priority,
+      is_personal: personal,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id);
   if (error) return { data: null, error: error.message };
 
-  const assigned = await setAssignees(id, input.assignees, before.canManageEditors ? input.editors : null);
+  const assigned = await setAssignees(
+    id,
+    assigneesFor({ ...input, personal }, before.owner),
+    before.canManageEditors ? input.editors : null
+  );
   if (assigned.error) return { data: null, error: assigned.error };
 
   const title = input.title.trim();
@@ -400,7 +495,7 @@ export async function updateTrackedTask(id: string, input: TrackedTaskInput): Pr
   pushChange(changes, "dueDate", before.dueDate, input.dueDate);
   pushChange(changes, "notes", before.notes, input.notes.trim(), { withValues: false });
 
-  const after = { id, title, owner: before.owner, assignees: input.assignees };
+  const after = { id, title, owner: before.owner, assignees: assigneesFor({ ...input, personal }, before.owner) };
   const stayed = [before.owner, ...before.assignees].filter((u) => !assigned.removed.includes(u));
   await Promise.all([
     notifyTask(session.username, after, "task_assigned", { dueDate: input.dueDate, priority: input.priority }, assigned.added),

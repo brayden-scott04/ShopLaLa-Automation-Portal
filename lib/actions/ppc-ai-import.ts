@@ -5,6 +5,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { CANONICAL_SLOTS, MAX_SLOT_AMOUNT } from "@/lib/ppc-daily-cap-constants";
 
@@ -457,6 +458,8 @@ function parseSheetRows(opts: {
 export async function analyzeScheduleImport(formData: FormData) {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "ppc-top-up");
+  if (denied) return { data: null, error: denied };
 
   const client = await createClient();
   const { data: countryRows, error: countriesError } = await client

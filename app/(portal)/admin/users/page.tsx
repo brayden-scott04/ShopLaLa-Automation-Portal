@@ -15,13 +15,18 @@ import {
   getCurrentUser,
 } from "@/lib/actions/staff";
 import {
+  type AccessLevel,
   type Role,
-  type PermissionSet,
   type Section,
+  type StoredAccess,
+  ACCESS_LEVELS,
   EMPTY_PERMISSIONS,
   SECTIONS,
-  toPermissionSet,
+  personalLevel,
+  toStoredAccess,
+  withPersonalLevel,
 } from "@/lib/roles";
+import { cn } from "@/lib/utils";
 import type { NavItem } from "@/lib/nav";
 import { useLocale, useT } from "@/lib/i18n/client";
 import { formatDate } from "@/lib/i18n/format";
@@ -32,12 +37,16 @@ type StaffMember = {
   username: string;
   role: Role;
   created_at: string;
-  permissions: PermissionSet;
+  permissions: StoredAccess;
 };
 
+const EMPTY_ACCESS: StoredAccess = { granted: EMPTY_PERMISSIONS, viewOnly: EMPTY_PERMISSIONS };
 
-function accessSummary(permissions: PermissionSet): number {
-  return SECTIONS.reduce((sum, section) => sum + permissions[section].length, 0);
+function accessSummary(access: StoredAccess): { total: number; viewOnly: number } {
+  return {
+    total: SECTIONS.reduce((sum, section) => sum + access.granted[section].length, 0),
+    viewOnly: SECTIONS.reduce((sum, section) => sum + access.viewOnly[section].length, 0),
+  };
 }
 
 export default function ManageUsersPage() {
@@ -83,13 +92,13 @@ export default function ManageUsersPage() {
 
   // Access (permissions) editor dialog
   const [accessTarget, setAccessTarget] = useState<StaffMember | null>(null);
-  const [accessDraft, setAccessDraft] = useState<PermissionSet>(EMPTY_PERMISSIONS);
+  const [accessDraft, setAccessDraft] = useState<StoredAccess>(EMPTY_ACCESS);
   const [accessError, setAccessError] = useState<string | null>(null);
 
   function normalize(rows: unknown[]): StaffMember[] {
     return (rows as StaffMember[]).map((row) => ({
       ...row,
-      permissions: toPermissionSet(row.permissions),
+      permissions: toStoredAccess(row.permissions),
     }));
   }
 
@@ -180,20 +189,12 @@ export default function ManageUsersPage() {
 
   function openAccess(member: StaffMember) {
     setAccessTarget(member);
-    setAccessDraft(toPermissionSet(member.permissions));
+    setAccessDraft(member.permissions);
     setAccessError(null);
   }
 
-  function toggleAccess(section: Section, id: string) {
-    setAccessDraft((draft) => {
-      const has = draft[section].includes(id);
-      return {
-        ...draft,
-        [section]: has
-          ? draft[section].filter((x) => x !== id)
-          : [...draft[section], id],
-      };
-    });
+  function setLevel(section: Section, id: string, level: AccessLevel) {
+    setAccessDraft((draft) => withPersonalLevel(draft, section, id, level));
   }
 
   function handleSaveAccess() {
@@ -328,9 +329,11 @@ export default function ManageUsersPage() {
                                 <span className="text-xs">{t("admin.allAccess")}</span>
                               ) : (
                                 <span className="text-xs">
-                                  {accessSummary(member.permissions) === 1
+                                  {accessSummary(member.permissions).total === 1
                                     ? t("admin.itemCountOne")
-                                    : t("admin.itemCount", { count: accessSummary(member.permissions) })}
+                                    : t("admin.itemCount", { count: accessSummary(member.permissions).total })}
+                                  {accessSummary(member.permissions).viewOnly > 0 &&
+                                    ` · ${t("admin.viewOnlyCount", { count: accessSummary(member.permissions).viewOnly })}`}
                                 </span>
                               )}
                             </td>
@@ -556,10 +559,13 @@ export default function ManageUsersPage() {
       {/* Access (permissions) Editor Dialog */}
       {accessTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-lg">
+          <div className="w-full max-w-xl rounded-lg border border-border bg-card p-6 shadow-lg">
             <h2 className="mb-1 text-lg font-semibold">{t("admin.accessTitle")}</h2>
-            <p className="mb-4 text-sm text-muted-foreground">
+            <p className="mb-3 text-sm text-muted-foreground">
               {t("admin.accessWho", { name: accessTarget.username })}
+            </p>
+            <p className="mb-4 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              {t("admin.accessLevelsHelp")}
             </p>
             <div className="max-h-[50vh] space-y-4 overflow-y-auto">
               {accessSections.map((section) => (
@@ -583,17 +589,13 @@ export default function ManageUsersPage() {
                             {subgroupLabel(item.subgroup)}
                           </p>
                         )}
-                        <label
-                          className={`flex cursor-pointer items-center gap-2 text-sm ${item.subgroup ? "pl-3" : ""}`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="size-4 rounded border-input"
-                            checked={accessDraft[section.key].includes(item.id)}
-                            onChange={() => toggleAccess(section.key, item.id)}
-                          />
-                          {item.name}
-                        </label>
+                        <AccessRow
+                          name={item.name}
+                          noViewOnly={Boolean(item.noViewOnly)}
+                          indent={Boolean(item.subgroup)}
+                          personal={personalLevel(accessDraft, section.key, item.id)}
+                          onChange={(level) => setLevel(section.key, item.id, level)}
+                        />
                         </div>
                       ))}
                     </div>
@@ -653,5 +655,50 @@ export default function ManageUsersPage() {
         </div>
       )}
     </>
+  );
+}
+
+/** One page in the Manage Access dialog: No access / View / Edit. */
+function AccessRow({
+  name,
+  noViewOnly,
+  indent,
+  personal,
+  onChange,
+}: {
+  name: string;
+  noViewOnly: boolean;
+  indent: boolean;
+  personal: AccessLevel;
+  onChange: (level: AccessLevel) => void;
+}) {
+  const t = useT();
+  return (
+    <div className={cn("flex items-center gap-3 py-0.5 text-sm", indent && "pl-3")}>
+      <p className="min-w-0 flex-1 truncate">{name}</p>
+      <div className="flex shrink-0 overflow-hidden rounded-md border border-input text-xs">
+        {ACCESS_LEVELS.filter((level) => !(noViewOnly && level === "view" && personal !== "view")).map((level) => {
+          return (
+            <button
+              key={level}
+              type="button"
+              onClick={() => onChange(level)}
+              className={cn(
+                "border-l border-input px-2.5 py-1 font-medium first:border-l-0",
+                personal === level
+                  ? level === "edit"
+                    ? "bg-primary text-primary-foreground"
+                    : level === "view"
+                      ? "bg-amber-500 text-white"
+                      : "bg-muted text-foreground"
+                  : "bg-background text-muted-foreground hover:bg-accent"
+              )}
+            >
+              {t(`access.level.${level}`)}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }

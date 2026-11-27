@@ -1,6 +1,7 @@
 import { assertItemAccess } from "@/lib/permissions";
+import { ItemAccessProvider } from "@/components/item-access";
 
 export default async function NewProductLaunchWorkflowLayout({ children }: { children: React.ReactNode }) {
-  await assertItemAccess("marketOps", "new-product-launch-workflow");
-  return <>{children}</>;
+  const level = await assertItemAccess("marketOps", "new-product-launch-workflow");
+  return <ItemAccessProvider level={level}>{children}</ItemAccessProvider>;
 }

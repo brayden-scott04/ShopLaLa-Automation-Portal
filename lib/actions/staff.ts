@@ -3,8 +3,8 @@
 import bcrypt from "bcryptjs";
 import { createClient } from "@/lib/supabase/server";
 import { getSession } from "@/lib/session";
-import { type Role, type PermissionSet, canManageUsers } from "@/lib/roles";
-import { sanitizePermissions } from "@/lib/permissions";
+import { type Role, type StoredAccess, canManageUsers, fromStoredAccess } from "@/lib/roles";
+import { sanitizeStoredAccess } from "@/lib/permissions";
 
 import { getT, setLocaleCookie } from "@/lib/i18n/server";
 import { LOCALES, type Locale } from "@/lib/i18n/config";
@@ -216,12 +216,15 @@ export async function renameStaffMember(id: string, newUsername: string) {
   return { data, error: null };
 }
 
-/** Admin-only: assign which section items a user or moderator may access. */
-export async function updatePermissions(id: string, permissions: PermissionSet) {
+/**
+ * Admin-only: assign which pages a user, moderator or leader may open, and which of those are
+ * view-only.
+ */
+export async function updatePermissions(id: string, access: StoredAccess) {
   const { client, error } = await requireAdmin();
   if (error) return { data: null, error };
 
-  const clean = sanitizePermissions(permissions);
+  const clean = fromStoredAccess(sanitizeStoredAccess(fromStoredAccess(access)));
 
   const { data, error: dbError } = await client!
     .from("staff")

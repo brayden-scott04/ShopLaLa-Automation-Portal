@@ -63,6 +63,7 @@ import {
   type AcosManualTopUp,
 } from "@/lib/actions/ppc-acos-manual-topups";
 import { analyzeScheduleImport, type DetectedSheet } from "@/lib/actions/ppc-ai-import";
+import { useCanEdit } from "@/components/item-access";
 import {
   getAcosTopupConfig,
   updateAcosBandSettings,
@@ -127,6 +128,7 @@ function isManualTopUpFuture(t: Pick<ManualTopUp, "target_date" | "slot_time">):
 }
 
 export default function PpcTopUpPage() {
+  const canEdit = useCanEdit();
   const [countries, setCountries] = useState<CountryConfig[]>([]);
   const [schedule, setSchedule] = useState<ScheduleRow[]>([]);
   const [dirty, setDirty] = useState<Record<string, Record<string, string>>>({});
@@ -337,7 +339,7 @@ export default function PpcTopUpPage() {
                 <Switch
                   checked={country.enabled}
                   onCheckedChange={() => toggleEnabled(country)}
-                  disabled={isPending}
+                  disabled={isPending || !canEdit}
                 />
                 {country.enabled ? "Enabled" : "Disabled"}
               </label>
@@ -396,6 +398,7 @@ export default function PpcTopUpPage() {
                         <button
                           onClick={() => setShowAiImport(true)}
                           disabled={isPending}
+                          hidden={!canEdit}
                           className="flex items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-background"
                         >
                           <Sparkles className="size-3.5" />
@@ -411,7 +414,7 @@ export default function PpcTopUpPage() {
                         </button>
                         <select
                           value={country.reset_time}
-                          disabled={isPending}
+                          disabled={isPending || !canEdit}
                           onChange={(e) => changeResetTime(country, e.target.value)}
                           className="rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
                           title="Amazon reset time"
@@ -460,6 +463,7 @@ export default function PpcTopUpPage() {
                                         inputRefs.current[slot] = el;
                                       }}
                                       value={displayValue}
+                                      readOnly={!canEdit}
                                       onChange={(e) =>
                                         setSlotAmount(
                                           country.country_code,
@@ -555,6 +559,7 @@ function LiveProjectionCard({
   isLoading: boolean;
   onChanged: () => void;
 }) {
+  const canEdit = useCanEdit();
   const [includeManualTopUps, setIncludeManualTopUps] = useState(true);
   const [dayOffset, setDayOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -753,7 +758,7 @@ function LiveProjectionCard({
           </div>
         )}
 
-        {availableRows.length === 0 ? (
+        {!canEdit ? null : availableRows.length === 0 ? (
           <div className="rounded-md border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
             This day is in the past — swipe to today or later to add a top-up.
           </div>
@@ -868,7 +873,7 @@ function LiveProjectionCard({
                     </td>
                     <td className="px-3 py-2 text-muted-foreground">{t.created_by_username}</td>
                     <td className="px-3 py-2 text-right">
-                      {t.status === "pending" && isManualTopUpFuture(t) && (
+                      {canEdit && t.status === "pending" && isManualTopUpFuture(t) && (
                         <button
                           onClick={() => handleCancel(t.id)}
                           disabled={isPending}
@@ -903,6 +908,7 @@ function AcosScheduleCard({
   metric: AcosMetric;
   label: string;
 }) {
+  const canEdit = useCanEdit();
   const [rows, setRows] = useState<AcosScheduleRow[]>([]);
   const [bandSettings, setBandSettings] = useState<AcosBandSettings[]>([]);
   const [dirty, setDirty] = useState<Record<string, Record<string, string>>>({});
@@ -1309,6 +1315,7 @@ function AcosScheduleCard({
                         )}
                         <button
                           onClick={() => openBandSettings(band.key)}
+                          hidden={!canEdit}
                           title={`Edit ${bandLabel(band.key)} settings`}
                           className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                         >
@@ -1346,6 +1353,7 @@ function AcosScheduleCard({
                             min={0}
                             step="0.01"
                             disabled={!enabled}
+                            readOnly={!canEdit}
                             ref={(el) => {
                               inputRefs.current[refKey] = el;
                             }}
@@ -1399,7 +1407,7 @@ function AcosScheduleCard({
           </div>
         )}
 
-        {manualAvailableRows.length === 0 ? (
+        {!canEdit ? null : manualAvailableRows.length === 0 ? (
           <div className="rounded-md border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
             This day is in the past — step to today or later to add a top-up.
           </div>
@@ -1534,7 +1542,7 @@ function AcosScheduleCard({
                     </td>
                     <td className="px-3 py-2 text-muted-foreground">{t.created_by_username}</td>
                     <td className="px-3 py-2 text-right">
-                      {t.status === "pending" && isManualTopUpFuture(t) && (
+                      {canEdit && t.status === "pending" && isManualTopUpFuture(t) && (
                         <button
                           onClick={() => handleManualCancel(t.id)}
                           disabled={manualPending}

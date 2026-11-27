@@ -1,10 +1,11 @@
 import { assertItemAccess } from "@/lib/permissions";
+import { ItemAccessProvider } from "@/components/item-access";
 
 export default async function FbaFeeTrackerLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  await assertItemAccess("marketOps", "fba-fee-tracker");
-  return <>{children}</>;
+  const level = await assertItemAccess("marketOps", "fba-fee-tracker");
+  return <ItemAccessProvider level={level}>{children}</ItemAccessProvider>;
 }

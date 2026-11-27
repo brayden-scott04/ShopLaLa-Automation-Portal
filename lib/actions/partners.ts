@@ -3,7 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
-import { getMyPermissions } from "@/lib/permissions";
+import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
 import { isAllowed } from "@/lib/roles";
 import { SHORT_NAME_MAX, validFieldKeys, type PartnerKind } from "@/lib/partners-constants";
 
@@ -30,6 +30,15 @@ async function requirePartnersAccess() {
     return { session: null, error: "Forbidden" as const };
   }
   return { session, error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requirePartnersAccess();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("supplyChain", "partners");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
 }
 
 function cleanShortName(name: string): { name: string | null; error: string | null } {
@@ -69,8 +78,8 @@ export async function listPartners(): Promise<Result<Partner[]>> {
 }
 
 export async function createPartner(kind: PartnerKind, shortName: string): Promise<Result<null>> {
-  const { session, error } = await requirePartnersAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
   if (kind !== "factory" && kind !== "forwarder") return { data: null, error: "Invalid partner type" };
 
   const { name, error: nameError } = cleanShortName(shortName);
@@ -96,8 +105,8 @@ export async function createPartner(kind: PartnerKind, shortName: string): Promi
 }
 
 export async function renamePartner(id: string, shortName: string): Promise<Result<null>> {
-  const { session, error } = await requirePartnersAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
 
   const { name, error: nameError } = cleanShortName(shortName);
   if (nameError) return { data: null, error: nameError };
@@ -112,7 +121,7 @@ export async function renamePartner(id: string, shortName: string): Promise<Resu
 }
 
 export async function deletePartner(id: string): Promise<Result<null>> {
-  const { error } = await requirePartnersAccess();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -123,7 +132,7 @@ export async function deletePartner(id: string): Promise<Result<null>> {
 
 /** Swaps sort_order with the neighbouring partner of the same kind. */
 export async function movePartner(id: string, direction: "left" | "right"): Promise<Result<null>> {
-  const { error } = await requirePartnersAccess();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -160,8 +169,8 @@ export async function setPartnerField(
   fieldKey: string,
   value: string
 ): Promise<Result<null>> {
-  const { session, error } = await requirePartnersAccess();
-  if (error) return { data: null, error };
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
 
   const service = createServiceClient();
   const { data: partner, error: pError } = await service

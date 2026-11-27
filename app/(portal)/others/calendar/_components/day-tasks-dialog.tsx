@@ -20,6 +20,7 @@ import {
   SHARED_CALENDAR_ID,
 } from "@/lib/calendar-constants";
 import { isPingableCalendarName } from "@/lib/notifications-constants";
+import { useCanEdit } from "@/components/item-access";
 import { PingButton } from "@/components/notifications/ping-button";
 import { formatDayLabel, formatTimeRange } from "@/lib/calendar-date-utils";
 import { occurrenceKey } from "@/lib/calendar-recurrence";
@@ -47,6 +48,7 @@ export function DayTasksDialog({
   const open = date !== null;
   const rows = activeTasks.map((task) => ({ task, isDue: task.dueDate === date }));
   const canAdd = editableCalendarIds.size > 0;
+  const canEditPage = useCanEdit();
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -64,6 +66,7 @@ export function DayTasksDialog({
             const canEdit = editableCalendarIds.has(task.calendarId) && !isUninvolved(task, me);
             // Ping: any event with assignees other than me, except Leave / International / Shared with me.
             const pingable =
+              canEditPage &&
               task.calendarId !== HOLIDAYS_CALENDAR_ID &&
               task.calendarId !== SHARED_CALENDAR_ID &&
               isPingableCalendarName(task.calendarName);

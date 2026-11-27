@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import {
   TASK_COLORS,
   REPEAT_FREQS,
@@ -454,6 +455,9 @@ export async function createCalendar(
 ): Promise<{ data: CalendarSummary | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const trimmed = name.trim();
   if (!trimmed) return { data: null, error: "Calendar name is required" };
@@ -485,6 +489,9 @@ export async function renameCalendar(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const trimmed = name.trim();
   if (!trimmed) return { data: null, error: "Calendar name is required" };
@@ -509,6 +516,9 @@ export async function deleteCalendar(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const service = createServiceClient();
   const { data, error } = await service
@@ -560,6 +570,9 @@ export async function addCalendarMember(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const normalized = username.trim().toLowerCase();
   if (!normalized) return { data: null, error: "Username is required" };
@@ -607,6 +620,9 @@ export async function addCalendarMembers(
 ): Promise<{ data: { added: number } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
   if (!CALENDAR_MEMBER_ROLES.includes(role)) return { data: null, error: "Invalid role" };
 
   const normalized = Array.from(new Set(usernames.map((u) => u.trim().toLowerCase()).filter(Boolean))).filter(
@@ -653,6 +669,9 @@ export async function updateCalendarMemberRole(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
   if (!CALENDAR_MEMBER_ROLES.includes(role)) return { data: null, error: "Invalid role" };
 
   const client = await createClient();
@@ -686,6 +705,9 @@ export async function removeCalendarMember(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const client = await createClient();
   const { data: cal, error: calError } = await client
@@ -964,6 +986,9 @@ export async function createTask(
 ): Promise<{ data: CalendarTask | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const title = input.title.trim();
   if (!title) return { data: null, error: "Title is required" };
@@ -1054,6 +1079,9 @@ export async function updateTask(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const client = await createClient();
   const { data: existing, error: fetchError } = await client
@@ -1247,6 +1275,9 @@ export async function copyTaskToDates(
 ): Promise<{ data: { copied: number } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const targets = Array.from(new Set(dates)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
   if (targets.length === 0) return { data: null, error: "Pick at least one day" };
@@ -1320,6 +1351,9 @@ export async function deleteTask(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const client = await createClient();
   const { data: existing, error: fetchError } = await client
@@ -1425,6 +1459,9 @@ export async function updateOccurrence(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const title = updates.title.trim();
   if (!title) return { data: null, error: "Title is required" };
@@ -1512,6 +1549,9 @@ export async function resetOccurrence(
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const client = await createClient();
   const target = await loadOccurrenceTarget(client, taskId, occurrenceDate, session.username);
@@ -1561,6 +1601,9 @@ export async function deleteOccurrences(
 
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
 
   const client = await createClient();
   const target = await loadOccurrenceTarget(client, taskId, occurrenceDate, session.username);
@@ -1639,6 +1682,9 @@ export async function pingCalendarTask(
 ): Promise<{ data: { sent: number; skipped: number } | null; error: string | null }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
+  // View-only access to the Calendar page means no changes, whatever the calendar's own roles say.
+  const viewOnly = await requireItemEdit("others", "calendar");
+  if (viewOnly) return { data: null, error: viewOnly };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(occurrenceDate)) return { data: null, error: "Invalid date" };
 
   const client = await createClient();

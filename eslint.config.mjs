@@ -13,6 +13,7 @@ const I18N_ENFORCED = [
   "app/(portal)/team/**",
   "app/(portal)/org-chart/**",
   "app/(portal)/admin/users/**",
+  "components/item-access.tsx",
   "components/team/**",
   "components/org-chart/**",
   "app/(portal)/market-ops/new-product-launch-workflow/**",

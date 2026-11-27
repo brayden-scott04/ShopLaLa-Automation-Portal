@@ -49,6 +49,7 @@ import {
   type SkuHistory,
   type TrueDims,
 } from "@/lib/actions/fba-fee-tracker";
+import { useCanEdit } from "@/components/item-access";
 import {
   ALERT_KIND_LABELS,
   ALERT_STATUS_LABELS,
@@ -194,6 +195,7 @@ function buildRows(o: FbaFeeOverview): Row[] {
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function FbaFeeTrackerView() {
+  const canEdit = useCanEdit();
   const [overview, setOverview] = useState<FbaFeeOverview | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -536,7 +538,7 @@ export default function FbaFeeTrackerView() {
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <div className="flex flex-wrap justify-end gap-1">
+                            <div className={cn("flex flex-wrap justify-end gap-1", !canEdit && "hidden")}>
                               {a.status === "open" && (
                                 <Button size="xs" variant="outline" onClick={() => setCaseAlert(a)}>
                                   Case raised
@@ -590,9 +592,11 @@ export default function FbaFeeTrackerView() {
                   </TabsList>
                 </Tabs>
                 <div className="ml-auto flex gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setUploadOpen(true)}>
-                    <Upload /> Upload true dimensions
-                  </Button>
+                  {canEdit && (
+                    <Button size="sm" variant="outline" onClick={() => setUploadOpen(true)}>
+                      <Upload /> Upload true dimensions
+                    </Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={exportCsv}>
                     <Download /> Export CSV
                   </Button>
@@ -856,6 +860,7 @@ function SkuDetail({
   onSaved: () => void;
   onError: (e: string) => void;
 }) {
+  const canEdit = useCanEdit();
   const [history, setHistory] = useState<SkuHistory | null>(null);
   const [pending, startTransition] = useTransition();
   const td = row.trueDims;
@@ -1008,6 +1013,7 @@ function SkuDetail({
                 min={0}
                 step="0.01"
                 value={form[k]}
+                readOnly={!canEdit}
                 onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))}
                 className={inputCls}
               />
@@ -1036,7 +1042,7 @@ function SkuDetail({
           </div>
         )}
         {formError && <p className="text-sm text-destructive">{formError}</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className={cn("flex flex-wrap gap-2", !canEdit && "hidden")}>
           <Button size="sm" onClick={save} disabled={pending}>
             {pending ? "Saving…" : "Save true dimensions"}
           </Button>

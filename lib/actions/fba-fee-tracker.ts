@@ -3,6 +3,7 @@
 import * as XLSX from "xlsx";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import {
@@ -118,6 +119,15 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { session: null, error: "Unauthorized" as const };
   return { session, error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireStaff();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "fba-fee-tracker");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
 }
 
 /** Page through a select past PostgREST's 1000-row cap. */
@@ -315,7 +325,7 @@ export async function updateTrueDims(
   sku: string,
   dims: DimsInput
 ): Promise<{ data: TrueDims | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
   if (!sku.trim()) return { data: null, error: "SKU is required" };
   const invalid = validateDims(dims);
@@ -343,7 +353,7 @@ export async function updateTrueDims(
 
 /** Revert a SKU's true dimensions to Amazon's earliest reading on record. */
 export async function resetTrueDimsToAmazon(sku: string): Promise<{ data: TrueDims | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const client = await createClient();
@@ -396,7 +406,7 @@ export interface BulkDimsResult {
 export async function bulkUpdateTrueDims(
   formData: FormData
 ): Promise<{ data: BulkDimsResult | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const file = formData.get("file");
@@ -514,7 +524,7 @@ export async function updateAlertStatus(
   caseId?: string | null,
   notes?: string | null
 ): Promise<{ data: FeeAlert | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
   if (!ALERT_STATUSES.includes(status)) return { data: null, error: `Invalid status: ${status}` };
   if (status === "case_raised" && !caseId?.trim()) {

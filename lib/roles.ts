@@ -132,3 +132,93 @@ export function toPermissionSet(value: unknown): PermissionSet {
   }
   return result;
 }
+
+// ── Page access levels (view-only vs edit) ───────────────────────────────────
+//
+// Every gated page resolves to one level per person, set by an admin from Manage Users →
+// Manage access and stored in `staff.permissions` (see {@link StoredAccess}):
+//  - "none": the page is hidden and its URL redirects to /dashboard.
+//  - "view": the page opens read-only. Its server actions refuse writes.
+//  - "edit": full access, the same as an access grant before levels existed.
+// Admins always get "edit".
+
+export type AccessLevel = "none" | "view" | "edit";
+
+export const ACCESS_LEVELS: AccessLevel[] = ["none", "view", "edit"];
+
+
+export function toAccessLevel(value: unknown, fallback: AccessLevel = "none"): AccessLevel {
+  return value === "none" || value === "view" || value === "edit" ? value : fallback;
+}
+
+/**
+ * A person's own grants as stored in `staff.permissions`: the section arrays list every page
+ * they were granted (unchanged from before levels existed), and the optional `viewOnly` key
+ * lists the subset that is read-only. Old rows without `viewOnly` are therefore all "edit".
+ *
+ *   { "marketOps": ["products", "ppc-top-up"], "viewOnly": { "marketOps": ["ppc-top-up"] } }
+ */
+export interface StoredAccess {
+  granted: PermissionSet;
+  viewOnly: PermissionSet;
+}
+
+export function toStoredAccess(value: unknown): StoredAccess {
+  const source = (value ?? {}) as Record<string, unknown>;
+  const granted = toPermissionSet(source);
+  const viewOnlyRaw = toPermissionSet(source.viewOnly);
+  // A view-only id only counts when it is also granted.
+  const viewOnly = { ...EMPTY_PERMISSIONS };
+  for (const section of SECTIONS) {
+    viewOnly[section] = viewOnlyRaw[section].filter((id) => granted[section].includes(id));
+  }
+  return { granted, viewOnly };
+}
+
+/** The jsonb written back to `staff.permissions`. */
+export function fromStoredAccess(access: StoredAccess): Record<string, unknown> {
+  return { ...access.granted, viewOnly: access.viewOnly };
+}
+
+/** The person's own level for one page, before any role policy. */
+export function personalLevel(access: StoredAccess, section: Section, id: string): AccessLevel {
+  if (!access.granted[section].includes(id)) return "none";
+  return access.viewOnly[section].includes(id) ? "view" : "edit";
+}
+
+/** Sets one page's personal level in a StoredAccess, returning a new object. */
+export function withPersonalLevel(
+  access: StoredAccess,
+  section: Section,
+  id: string,
+  level: AccessLevel
+): StoredAccess {
+  const granted = access.granted[section].filter((x) => x !== id);
+  const viewOnly = access.viewOnly[section].filter((x) => x !== id);
+  if (level !== "none") granted.push(id);
+  if (level === "view") viewOnly.push(id);
+  return {
+    granted: { ...access.granted, [section]: granted },
+    viewOnly: { ...access.viewOnly, [section]: viewOnly },
+  };
+}
+
+/** The effective level: the person's own grant. Admins always "edit". */
+export function resolveAccessLevel(
+  role: Role,
+  access: StoredAccess,
+  section: Section,
+  id: string
+): AccessLevel {
+  return role === "admin" ? "edit" : personalLevel(access, section, id);
+}
+
+/** True when the person can change things on the page (admins always). */
+export function canEditItem(
+  role: Role,
+  editable: PermissionSet,
+  section: Section,
+  id: string
+): boolean {
+  return role === "admin" || editable[section].includes(id);
+}

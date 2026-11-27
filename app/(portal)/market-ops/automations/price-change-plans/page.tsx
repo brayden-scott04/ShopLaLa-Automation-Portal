@@ -40,6 +40,7 @@ import {
   type PricePlan,
 } from "@/lib/actions/price-change-plans";
 import { analyzeBulkPriceImport, type DetectedPriceImportSheet } from "@/lib/actions/price-plan-import";
+import { useCanEdit } from "@/components/item-access";
 import type { MarketplaceCode, SkuDetail, PricingResult } from "@/lib/amazon/sp-api";
 import { MARKETPLACES, marketplacesByRegion, formatMoney } from "@/lib/amazon/marketplaces";
 
@@ -95,6 +96,7 @@ function nextStepPrice(p: PricePlan): number {
 }
 
 export default function PriceChangePlansPage() {
+  const canEdit = useCanEdit();
   const [plans, setPlans] = useState<PricePlan[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -186,7 +188,7 @@ export default function PriceChangePlansPage() {
                   this page only defines the plan and shows progress.
                 </CardDescription>
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className={canEdit ? "flex flex-col gap-2 sm:flex-row" : "hidden"}>
                 <Button variant="outline" onClick={() => setBulkSheetOpen(true)} className="w-full sm:w-auto">
                   + Bulk Plan
                 </Button>
@@ -344,6 +346,7 @@ function PlansList({
   selected: Set<string>;
   onSelectedChange: (next: Set<string>) => void;
 }) {
+  const canEdit = useCanEdit();
   const [marketFilter, setMarketFilter] = useState<"ALL" | MarketplaceCode>("ALL");
   const [typeFilter, setTypeFilter] = useState<"ALL" | PriceTypeOption>("ALL");
   const [skuSearch, setSkuSearch] = useState("");
@@ -442,7 +445,7 @@ function PlansList({
           <p className="text-sm text-muted-foreground">No pending plans right now.</p>
         ) : (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className={canEdit ? "flex items-center justify-between gap-2" : "hidden"}>
               <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                 <Checkbox
                   checked={selected.size === pending.length}
@@ -602,19 +605,22 @@ function PlanCard({
 }) {
   const pct = progressPercent(p.start_price, p.current_price, p.target_price);
   const days = daysRemaining(p.current_price, p.target_price, p.increment);
+  const canEdit = useCanEdit();
 
   return (
     <div className="rounded-lg border border-border p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Checkbox checked={selected} onCheckedChange={onToggleSelect} disabled={disabled} aria-label="Select plan" />
+          {canEdit && (
+            <Checkbox checked={selected} onCheckedChange={onToggleSelect} disabled={disabled} aria-label="Select plan" />
+          )}
           <span className="font-mono text-sm font-medium">{p.sku}</span>
           <MarketplaceBadge code={p.marketplace} />
           <TestingBadge code={p.marketplace} />
           <Badge variant="outline">{priceTypeLabel(p.price_type)}</Badge>
           <DirectionBadge direction={p.direction} />
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className={canEdit ? "flex shrink-0 items-center gap-0.5" : "hidden"}>
           <Button
             variant="ghost"
             size="sm"

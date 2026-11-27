@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { CANONICAL_SLOTS, MAX_SLOT_AMOUNT, todaySgt, currentSlotSgt } from "@/lib/ppc-daily-cap-constants";
 import { assertCountryExists, getStaffId } from "@/lib/actions/ppc-daily-cap";
 
@@ -22,6 +23,15 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { session: null, error: "Unauthorized" as const };
   return { session, error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit() {
+  const res = await requireStaff();
+  if (!res.session) return { session: null, error: res.error ?? "Unauthorized" };
+  const denied = await requireItemEdit("marketOps", "ppc-top-up");
+  if (denied) return { session: null, error: denied };
+  return { session: res.session, error: null };
 }
 
 export async function listManualTopUps(
@@ -51,7 +61,7 @@ export async function createManualTopUp(
   slotTime: string,
   amount: number
 ): Promise<{ data: ManualTopUp | null; error: string | null }> {
-  const { session, error } = await requireStaff();
+  const { session, error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (!CANONICAL_SLOTS.includes(slotTime)) {
@@ -104,7 +114,7 @@ export async function createManualTopUp(
 export async function cancelManualTopUp(
   id: string
 ): Promise<{ data: { ok: true } | null; error: string | null }> {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();

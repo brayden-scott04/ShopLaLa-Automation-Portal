@@ -5,6 +5,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/session";
+import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { listSellerSkus } from "@/lib/amazon/sp-api";
@@ -16,6 +17,13 @@ async function requireStaff() {
   const session = await getSession();
   if (!session) return { error: "Unauthorized" as const };
   return { error: null };
+}
+
+/** Writes also need edit access to the page: view-only staff get a "view only" error. */
+async function requirePageEdit(): Promise<{ error: string | null }> {
+  const res = await requireStaff();
+  if (res.error) return res;
+  return { error: await requireItemEdit("marketOps", "master-list") };
 }
 
 export interface Sku {
@@ -91,7 +99,7 @@ async function addRegionsTo(
  * already exist keep their position; when `regions` is non-empty they gain those regions.
  */
 export async function addSkus(skus: string[], regionsInput: string[] = []) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   // SKUs are case-sensitive — preserve original case, only trim. Dedupe keeps first occurrence.
@@ -138,7 +146,7 @@ export async function addSkus(skus: string[], regionsInput: string[] = []) {
 
 /** Set one SKU's regions outright (the row tag on the master list). Empty = Uncategorised. */
 export async function setSkuRegions(id: string, regionsInput: string[]) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const regions = cleanRegions(regionsInput);
@@ -157,7 +165,7 @@ export async function setSkuRegions(id: string, regionsInput: string[]) {
  * removed. Done as upsert-then-delete (never a moment of emptiness).
  */
 export async function replaceSkus(skus: string[]) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   // Preserve import order and original case (SKUs are case-sensitive); drop empties, dedupe keeping first occurrence.
@@ -203,7 +211,7 @@ export async function replaceSkus(skus: string[]) {
  * empty rows, so we filter to known ids first).
  */
 export async function reorderSkus(orderedIds: string[]) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   if (orderedIds.length === 0) return { data: { ok: true }, error: null };
@@ -277,7 +285,7 @@ export interface ExistingAmazonSku {
  * `addSkusGrouped` would put it. Nothing is written.
  */
 export async function fetchAmazonMissingSkus(code: MarketplaceCode) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   let listings;
@@ -346,7 +354,7 @@ export async function fetchAmazonMissingSkus(code: MarketplaceCode) {
  * `regions` (union) without moving.
  */
 export async function addSkusGrouped(skus: string[], regionsInput: string[] = []) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
   const regions = cleanRegions(regionsInput);
 
@@ -401,7 +409,7 @@ export async function addSkusGrouped(skus: string[], regionsInput: string[] = []
 }
 
 export async function deleteSku(id: string) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const service = createServiceClient();
@@ -604,7 +612,7 @@ function extractSkusFromSheet(opts: {
 }
 
 export async function parseSkuExcel(formData: FormData) {
-  const { error } = await requireStaff();
+  const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
   const file = formData.get("file");
