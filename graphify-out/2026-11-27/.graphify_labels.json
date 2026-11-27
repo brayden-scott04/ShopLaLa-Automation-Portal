@@ -70,6 +70,7 @@
   "68": "listing-score.ts",
   "69": "staff-drilldown.tsx",
   "70": "nav.tsx",
+  "71": "pricing-update.ts",
   "72": "fba-fee-tracker-view.tsx",
   "73": "task-form-dialog.tsx",
   "74": "page-header.tsx",
@@ -85,10 +86,5 @@
   "85": "vercel.json",
   "87": "canManageProfiles",
   "88": "package.json",
-  "91": "page.tsx",
-  "93": "getT",
-  "94": "build.ts",
-  "95": "listing-score-view.tsx",
-  "96": "price-change-plans.ts",
-  "97": "config.ts"
+  "94": "build.ts"
 }

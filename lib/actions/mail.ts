@@ -1201,6 +1201,59 @@ async function trashMailImpl(accountId: MailAccountId, uid: number): Promise<{
   }
 }
 
+/**
+ * Sets or clears the IMAP \Seen flag on one INBOX message: the inbox page's
+ * "Mark as read" / "Mark as unread" button and "Mark all as read". It is the mailbox's own flag, so
+ * it shows the same way for every staff member and in webmail. Idempotent, so
+ * withMailClient's single retry is safe.
+ */
+async function setSeenImpl(accountId: MailAccountId, uids: number[], seen: boolean): Promise<{
+  data: { ok: true } | null;
+  error: string | null;
+}> {
+  const denied = await requireInboxAccess();
+  if (denied) return { data: null, error: denied };
+
+  const config = MAIL_ACCOUNTS[accountId];
+  if (!mailAuthFor(accountId)) return { data: null, error: `${config.name} email is not configured` };
+
+  const valid = uids.filter((u) => Number.isInteger(u) && u > 0);
+  if (valid.length === 0) return { data: { ok: true }, error: null };
+  const range = valid.join(",");
+
+  try {
+    await withMailClient(accountId, "inbox", async (client) => {
+      const lock = await client.getMailboxLock("INBOX");
+      try {
+        if (seen) await client.messageFlagsAdd(range, ["\\Seen"], { uid: true });
+        else await client.messageFlagsRemove(range, ["\\Seen"], { uid: true });
+      } finally {
+        lock.release();
+      }
+    });
+    return { data: { ok: true }, error: null };
+  } catch (err) {
+    return { data: null, error: connectionErrorMessage(err, accountId) };
+  }
+}
+
+export async function setTitanEmailSeen(uid: number, seen: boolean) {
+  return setSeenImpl("titan", [uid], seen);
+}
+
+export async function setYahooEmailSeen(uid: number, seen: boolean) {
+  return setSeenImpl("yahoo", [uid], seen);
+}
+
+/** "Mark all as read": flags every UID the page passes (the unread emails it is showing). */
+export async function markTitanEmailsRead(uids: number[]) {
+  return setSeenImpl("titan", uids, true);
+}
+
+export async function markYahooEmailsRead(uids: number[]) {
+  return setSeenImpl("yahoo", uids, true);
+}
+
 export async function trashTitanEmail(uid: number) {
   return trashMailImpl("titan", uid);
 }

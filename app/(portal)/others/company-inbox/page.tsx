@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArchiveRestore,
+  CheckCheck,
   CircleCheck,
   Forward,
   Inbox,
   Mail,
+  MailOpen,
   RefreshCw,
   Reply,
   ReplyAll,
@@ -26,6 +28,8 @@ import {
   sendTitanEmail,
   trashTitanEmail,
   restoreTitanEmail,
+  setTitanEmailSeen,
+  markTitanEmailsRead,
   listYahooEmails,
   getYahooEmail,
   getYahooThread,
@@ -33,6 +37,8 @@ import {
   sendYahooEmail,
   trashYahooEmail,
   restoreYahooEmail,
+  setYahooEmailSeen,
+  markYahooEmailsRead,
   listMailAccounts,
   type MailAccountId,
   type MailAccountOption,
@@ -55,6 +61,8 @@ const MAIL_ACTIONS: Record<
     send: typeof sendTitanEmail;
     trash: typeof trashTitanEmail;
     restore: typeof restoreTitanEmail;
+    setSeen: typeof setTitanEmailSeen;
+    markAllRead: typeof markTitanEmailsRead;
   }
 > = {
   titan: {
@@ -65,6 +73,8 @@ const MAIL_ACTIONS: Record<
     send: sendTitanEmail,
     trash: trashTitanEmail,
     restore: restoreTitanEmail,
+    setSeen: setTitanEmailSeen,
+    markAllRead: markTitanEmailsRead,
   },
   yahoo: {
     list: listYahooEmails,
@@ -74,6 +84,8 @@ const MAIL_ACTIONS: Record<
     send: sendYahooEmail,
     trash: trashYahooEmail,
     restore: restoreYahooEmail,
+    setSeen: setYahooEmailSeen,
+    markAllRead: markYahooEmailsRead,
   },
 };
 
@@ -213,6 +225,12 @@ export default function CompanyInboxPage() {
     currentThreadKey.current = key;
     setSelectedUid(uid);
     setDetailError(null);
+
+    // Like Gmail, opening an unread email marks it read (for everyone: it's the
+    // mailbox's own flag). View-only staff can't change flags, so it stays as is for them.
+    if (folder === "inbox" && canEdit && messages.some((m) => m.uid === uid && !m.seen)) {
+      handleSetSeen(uid, true);
+    }
 
     const cached = threadCache.current.get(key);
     setThread(cached ?? null);
@@ -364,12 +382,52 @@ export default function CompanyInboxPage() {
     loadMessages();
   }
 
+  /** Patches messages' read state in a cached list (and on screen if that list is showing). */
+  function patchSeen(account: MailAccountId, uid: number | number[], seen: boolean) {
+    const key = viewKey(account, "inbox");
+    const uids = new Set(Array.isArray(uid) ? uid : [uid]);
+    const next = (listCache.current.get(key) ?? []).map((m) => (uids.has(m.uid) ? { ...m, seen } : m));
+    listCache.current.set(key, next);
+    if (currentView.current === key) setMessages(next);
+  }
+
+  /** Mark as read / unread. Optimistic: the row changes at once and flips back if the server refuses. */
+  function handleSetSeen(uid: number, seen: boolean) {
+    const account = activeAccount;
+    patchSeen(account, uid, seen);
+    MAIL_ACTIONS[account].setSeen(uid, seen).then(({ error }) => {
+      if (!error) return;
+      patchSeen(account, uid, !seen);
+      showNotice({ text: error, error: true });
+    });
+  }
+
+  /** Marks every unread email in the current list as read, in one IMAP call. */
+  function handleMarkAllRead() {
+    const account = activeAccount;
+    const uids = messages.filter((m) => !m.seen).map((m) => m.uid);
+    if (uids.length === 0) return;
+    patchSeen(account, uids, true);
+    MAIL_ACTIONS[account].markAllRead(uids).then(({ error }) => {
+      if (error) {
+        patchSeen(account, uids, false);
+        showNotice({ text: error, error: true });
+        return;
+      }
+      showNotice({
+        text: `Marked ${uids.length} ${uids.length === 1 ? "email" : "emails"} as read.`,
+        error: false,
+      });
+    });
+  }
+
   function startReply(mode: MailComposeMode) {
     inlineReplyRef.current?.start(mode);
   }
 
   const currentThread = selectedUid !== null ? threadKey(activeAccount, activeFolder, selectedUid) : null;
   const unreadCount = inTrash ? 0 : messages.filter((m) => !m.seen).length;
+  const selectedSeen = messages.find((m) => m.uid === selectedUid)?.seen ?? true;
 
   return (
     <>
@@ -441,9 +499,24 @@ export default function CompanyInboxPage() {
               <div className="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">{inTrash ? "Trash" : "Inbox"}</span>
                 {!isLoading && (
-                  <span>
-                    {messages.length} {messages.length === 1 ? "conversation" : "conversations"}
-                    {unreadCount > 0 && ` · ${unreadCount} unread`}
+                  <span className="flex items-center gap-2">
+                    <span>
+                      {messages.length} {messages.length === 1 ? "conversation" : "conversations"}
+                      {unreadCount > 0 && ` · ${unreadCount} unread`}
+                    </span>
+                    {canEdit && !inTrash && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        disabled={unreadCount === 0}
+                        onClick={handleMarkAllRead}
+                        title={unreadCount === 0 ? "Everything here is already read" : "Mark all as read"}
+                        className="text-muted-foreground"
+                      >
+                        <CheckCheck className="size-3.5" />
+                        Mark all as read
+                      </Button>
+                    )}
                   </span>
                 )}
               </div>
@@ -475,13 +548,14 @@ export default function CompanyInboxPage() {
                       const unread = !msg.seen && !inTrash;
                       const selected = selectedUid === msg.uid;
                       return (
-                        <li key={msg.uid}>
+                        <li key={msg.uid} className="group relative">
                           <button
                             type="button"
                             onClick={() => openMessage(msg.uid)}
                             className={cn(
                               "relative flex w-full flex-col gap-0.5 py-2.5 pr-4 pl-6 text-left transition-shadow hover:z-10 hover:shadow-md",
-                              unread ? "bg-background" : "bg-muted/40",
+                              // Gmail-style: unread rows are white and bold, read rows sit back in grey.
+                              unread ? "bg-background" : "bg-muted/70",
                               selected && "bg-primary/10"
                             )}
                           >
@@ -493,14 +567,14 @@ export default function CompanyInboxPage() {
                               <span
                                 className={cn(
                                   "truncate text-sm",
-                                  unread ? "font-bold text-foreground" : "text-foreground/80"
+                                  unread ? "font-bold text-foreground" : "font-normal text-muted-foreground"
                                 )}
                               >
                                 {msg.from}
                               </span>
                               <span
                                 className={cn(
-                                  "flex shrink-0 items-center gap-1 text-xs",
+                                  "flex shrink-0 items-center gap-1.5 text-xs",
                                   unread ? "font-bold text-foreground" : "text-muted-foreground"
                                 )}
                               >
@@ -509,18 +583,39 @@ export default function CompanyInboxPage() {
                                     <CircleCheck className="size-3.5 text-primary" />
                                   </span>
                                 )}
+                                {!inTrash &&
+                                  (unread ? (
+                                    <span className="rounded bg-primary px-1.5 py-px text-[10px] font-bold tracking-wide text-primary-foreground">
+                                      UNREAD
+                                    </span>
+                                  ) : (
+                                    <span className="rounded border border-border bg-background/60 px-1.5 py-px text-[10px] font-medium tracking-wide text-muted-foreground">
+                                      READ
+                                    </span>
+                                  ))}
                                 {formatDate(msg.date)}
                               </span>
                             </span>
                             <span
                               className={cn(
-                                "truncate text-sm",
+                                "truncate pr-8 text-sm",
                                 unread ? "font-semibold text-foreground" : "text-muted-foreground"
                               )}
                             >
                               {msg.subject || "(no subject)"}
                             </span>
                           </button>
+                          {canEdit && !inTrash && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetSeen(msg.uid, unread)}
+                              title={unread ? "Mark as read" : "Mark as unread"}
+                              aria-label={unread ? "Mark as read" : "Mark as unread"}
+                              className="absolute right-3 bottom-2 z-20 hidden size-7 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm ring-1 ring-border group-hover:inline-flex hover:text-foreground focus-visible:inline-flex"
+                            >
+                              {unread ? <MailOpen className="size-4" /> : <Mail className="size-4" />}
+                            </button>
+                          )}
                         </li>
                       );
                     })}
@@ -574,6 +669,16 @@ export default function CompanyInboxPage() {
                             <Trash2 className="size-4" />
                             {isMoving ? "Moving…" : "Delete"}
                           </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleSetSeen(selectedUid, !selectedSeen)}
+                            title={selectedSeen ? "Mark as unread" : "Mark as read"}
+                            className="text-muted-foreground"
+                          >
+                            {selectedSeen ? <Mail className="size-4" /> : <MailOpen className="size-4" />}
+                            {selectedSeen ? "Mark as unread" : "Mark as read"}
+                          </Button>
                           <span className="ml-auto flex items-center gap-1">
                             <Button
                               variant="ghost"
@@ -614,9 +719,21 @@ export default function CompanyInboxPage() {
                   )}
 
                   <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
-                    <h2 className="mb-4 text-xl break-words text-foreground">
-                      {anchor.subject || "(no subject)"}
-                    </h2>
+                    <div className="mb-4 flex flex-wrap items-center gap-3">
+                      <h2 className="text-xl break-words text-foreground">
+                        {anchor.subject || "(no subject)"}
+                      </h2>
+                      {!inTrash &&
+                        (selectedSeen ? (
+                          <span className="rounded border border-border bg-muted px-2 py-0.5 text-xs font-medium tracking-wide text-muted-foreground">
+                            READ
+                          </span>
+                        ) : (
+                          <span className="rounded bg-primary px-2 py-0.5 text-xs font-bold tracking-wide text-primary-foreground">
+                            UNREAD
+                          </span>
+                        ))}
+                    </div>
 
                     {sentNotice && (
                       <div className="mb-4 rounded-md border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-primary">
