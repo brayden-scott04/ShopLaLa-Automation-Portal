@@ -400,6 +400,18 @@ const en = {
     noAccount: "None",
     openProfile: "Open {name}’s profile",
   },
+  pageGuide: {
+    button: "Page guide",
+    add: "Add page guide",
+    title: "How this page works",
+    edit: "Edit guide",
+    editHint: "Markdown works: ## headings, - bullets, **bold**, tables. Leave both sides blank to remove the guide.",
+    lastUpdated: "Last updated {date} by {name}",
+    english: "English",
+    chinese: "中文 (optional)",
+    chinesePlaceholder: "Leave blank to show the English version in 中文 mode.",
+    noChinese: "No 中文 version yet, so this is the English guide.",
+  },
   profile: {
     reporting: "Reporting",
     lastReviewed: "Last reviewed:",
@@ -590,6 +602,7 @@ const en = {
     orgTextTooLong: "Must be {max} characters or fewer",
     orgPersonExists: "Someone with that name is already on the chart",
     orgAccountMissing: "That portal account no longer exists",
+    pageGuideTooLong: "A guide must be {max} characters or fewer",
   },
 } as const;
 

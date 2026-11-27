@@ -397,6 +397,18 @@ const zh: Messages = {
     noAccount: "无",
     openProfile: "打开 {name} 的个人资料",
   },
+  pageGuide: {
+    button: "页面指南",
+    add: "添加页面指南",
+    title: "页面使用说明",
+    edit: "编辑指南",
+    editHint: "支持 Markdown：## 标题、- 列表、**粗体**、表格。两边都留空即可删除指南。",
+    lastUpdated: "{name} 最后更新于 {date}",
+    english: "English",
+    chinese: "中文（可选）",
+    chinesePlaceholder: "留空则在中文模式下显示英文版本。",
+    noChinese: "暂无中文版本，以下为英文指南。",
+  },
   profile: {
     reporting: "汇报关系",
     lastReviewed: "上次审核：",
@@ -583,6 +595,7 @@ const zh: Messages = {
     orgTextTooLong: "不能超过 {max} 个字符",
     orgPersonExists: "架构图上已有同名人员",
     orgAccountMissing: "该门户账号已不存在",
+    pageGuideTooLong: "指南不能超过 {max} 个字符",
   },
 };
 

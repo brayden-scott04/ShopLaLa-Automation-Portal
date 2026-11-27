@@ -855,6 +855,8 @@ import { PageHeader } from "@/components/page-header";
 
 Below `<PageHeader>`, each page is entirely custom — there are no shared layout constraints.
 
+**Page guides (SOPs).** `<PageHeader>` puts a "Page guide" button next to the title (`components/page-guide.tsx`). It opens that page's Markdown guide from `page_guides`, which is keyed by URL path and has `body_en` plus an optional `body_zh` (English is shown when there is no Chinese). Everyone can read the guides. Admins and leaders (`canManageProfiles`) edit them in place, through `lib/actions/page-guides.ts`. Pages whose URL changes per record pass a shared key instead, e.g. `guidePath="/team/profile"`. The Dashboard home has its own header and renders `<PageGuideButton />` directly. DDL is in `sql/page_guides_migration.sql`, and the first drafts are in `sql/page_guides_seed.sql`. **When you build a new page, add its guide** (in the seed file or from the UI).
+
 ---
 
 ## Key Conventions

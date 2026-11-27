@@ -1,18 +1,23 @@
 import type { LucideIcon } from "lucide-react";
 import { NavText } from "@/lib/i18n/nav";
+import { PageGuideButton } from "@/components/page-guide";
 
 /**
  * Pages pass already-translated text, or a nav item's English name/description
  * (title={item.name}), which <NavText> translates from the nav dictionary.
+ * The "Page guide" button next to the title is keyed by the URL, so every page gets one for free.
  */
 export function PageHeader({
   icon: Icon,
   title,
   description,
+  guidePath,
 }: {
   icon: LucideIcon;
   title: string;
   description: string;
+  /** Guide key for pages whose URL varies per record, e.g. "/team/profile" for /team/<username>. */
+  guidePath?: string;
 }) {
   return (
     <div className="flex items-center gap-6 p-6 md:p-8">
@@ -20,9 +25,12 @@ export function PageHeader({
         <Icon className="size-5 text-primary" />
       </div>
       <div>
-        <h1 className="text-2xl font-semibold text-foreground">
-          <NavText text={title} />
-        </h1>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="text-2xl font-semibold text-foreground">
+            <NavText text={title} />
+          </h1>
+          <PageGuideButton path={guidePath} />
+        </div>
         <p className="mt-1 text-sm text-muted-foreground">
           <NavText text={description} />
         </p>

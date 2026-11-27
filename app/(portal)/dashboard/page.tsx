@@ -9,6 +9,7 @@ import { CoreValues } from "@/components/core-values";
 import { getT } from "@/lib/i18n/server";
 import { listTasks } from "@/lib/actions/tasks";
 import { getUpcomingTasks } from "@/lib/actions/calendar";
+import { PageGuideButton } from "@/components/page-guide";
 import { NotificationsPanel } from "@/components/notifications/notifications-panel";
 import { UpcomingOverview, type UpcomingEvent, type UpcomingTask } from "@/components/notifications/upcoming-overview";
 import { BroadcastButton, type BroadcastCandidate } from "@/components/notifications/broadcast-button";
@@ -61,9 +62,12 @@ export default async function DashboardPage() {
     <div className="p-6 md:p-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-semibold text-foreground">
-            {t("dashboard.welcome", { name: firstName })}
-          </h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-2xl font-semibold text-foreground">
+              {t("dashboard.welcome", { name: firstName })}
+            </h2>
+            <PageGuideButton />
+          </div>
           <p className="mt-1 text-sm text-muted-foreground">
             {t("dashboard.subtitle")}
           </p>

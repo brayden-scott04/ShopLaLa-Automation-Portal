@@ -23,6 +23,7 @@ const I18N_ENFORCED = [
   "components/user-menu.tsx",
   "components/dashboard-link.tsx",
   "components/page-header.tsx",
+  "components/page-guide.tsx",
   "components/placeholder-page.tsx",
   "components/login-form.tsx",
   "components/dashboard-access-grid.tsx",

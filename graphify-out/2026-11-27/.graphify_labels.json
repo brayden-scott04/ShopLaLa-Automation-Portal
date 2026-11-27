@@ -78,15 +78,7 @@
   "76": "task-form-dialog.tsx",
   "77": "ppc-top-up-chart.tsx",
   "78": "listing-sheet.tsx",
-  "79": "pricing-update.ts",
-  "80": "ppc-daily-cap.ts",
   "81": "addDays",
-  "82": "listing-score.ts",
-  "83": "page.tsx",
   "84": "listing-table.tsx",
-  "85": "vercel.json",
-  "86": "buildVideoBulk.ts",
-  "87": "ppc-acos-topup-constants.ts",
-  "88": "fba-fee-tracker-constants.ts",
-  "89": "holidays.ts"
+  "85": "vercel.json"
 }

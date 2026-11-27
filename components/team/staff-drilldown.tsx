@@ -46,6 +46,7 @@ export function StaffDrilldown({ username }: { username: string }) {
     <>
       <PageHeader
         icon={UserRound}
+        guidePath="/team/profile"
         title={profile?.member.username ?? username}
         description={
           notFound
