@@ -613,7 +613,11 @@ Backs `/org-chart`, linked in the sidebar's fixed block below Team. Every staff 
 - **`org_chart_departments`**: the dark column headers, ordered by `position`.
 - **`org_chart_people`**: name (unique, case-insensitive), `location`, `part_time`. Independent of `staff`: most people on the chart have no portal account. A person can sit in several columns; location and part-time live here, so they show the same everywhere.
 - **`org_chart_nodes`**: one box per `(department, person)`, with `kind` = `pic` | `member` | `supporting` | `new` | `open` and `position` within the column. `open` boxes have a `title` and no person. `note` shows under the name for members ("Images") and in brackets after it otherwise ("Shaelmy (Store)").
-- **`org_chart_meta`**: one row, the last edit time, shown as "As of <date>".
+- **`org_chart_meta`**: one row, the last edit time, shown as "As of <date>". Also holds:
+  - `top_person_id`: the box above every department (the CEO / Director box, seeded with Dobie). It counts toward headcount and locations. Set it with `saveOrgTop`.
+  - `labels` jsonb: staff overrides for all fixed chart text (title, stat labels, legend, box subtitles, top-box title). The keys and their i18n defaults are in `ORG_LABEL_DEFAULTS`. A blank override falls back to the default, and an override shows in both languages. Set them with `saveOrgLabels` from the "Chart text" dialog.
+- **`org_chart_people.username`**: the portal account the person links to (FK `staff(username)`, `ON UPDATE CASCADE`, `ON DELETE SET NULL`). Outside edit mode their name links to `/team/<username>`. Editors choose the account in the box editor, the top-box editor and People. A new name is pre-matched with `guessUsername()` ("Sook Teng" → `sookteng`).
+- These were added by `sql/org_chart_top_and_labels_migration.sql`, applied 2026-11-27.
 - The counts and the Team locations panel are **computed**, not stored (`orgStats` / `orgLocations`): headcount = distinct people on the chart, part-time from the person flag, open = `open` boxes. People with no location (e.g. Dobie) are counted but not listed under a location.
 - In the box editor, typing a different name **switches the box to that person** (creating them if new). Renaming someone everywhere is done in the People dialog.
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pencil, Plus, Trash2, Users } from "lucide-react";
+import Link from "next/link";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pencil, Plus, Trash2, Type, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -11,9 +12,11 @@ import {
   moveOrgNode,
 } from "@/lib/actions/org-chart";
 import {
+  ORG_LABEL_DEFAULTS,
   orgLocations,
   orgStats,
   type OrgChart,
+  type OrgLabelKey,
   type OrgDepartment,
   type OrgNode,
   type OrgPerson,
@@ -21,7 +24,7 @@ import {
 import { useLocale, useT } from "@/lib/i18n/client";
 import { formatDate } from "@/lib/i18n/format";
 import { cn } from "@/lib/utils";
-import { DepartmentDialog, NodeDialog, PeopleDialog } from "./org-chart-dialogs";
+import { DepartmentDialog, LabelsDialog, NodeDialog, PeopleDialog, TopDialog } from "./org-chart-dialogs";
 
 // Connector lines between boxes.
 const LINE = "bg-slate-400 dark:bg-slate-500";
@@ -40,6 +43,32 @@ const PART_TIME_TEXT = "text-red-600 dark:text-red-400";
 
 type NodeDialogState = { node: OrgNode | null; department: OrgDepartment } | null;
 
+/** Chart text: the staff override if there is one, else the translated default. */
+type LabelFn = (key: OrgLabelKey) => string;
+
+/** A person's name, linked to their profile when they have a portal account. */
+function PersonName({
+  person,
+  children,
+  className,
+}: {
+  person: OrgPerson | undefined;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const t = useT();
+  if (!person?.username) return <span className={className}>{children}</span>;
+  return (
+    <Link
+      href={`/team/${encodeURIComponent(person.username)}`}
+      title={t("orgChart.openProfile", { name: person.name })}
+      className={cn("underline-offset-2 hover:underline", className)}
+    >
+      {children}
+    </Link>
+  );
+}
+
 export function OrgChartView() {
   const t = useT();
   const locale = useLocale();
@@ -51,6 +80,8 @@ export function OrgChartView() {
   const [nodeDialog, setNodeDialog] = useState<NodeDialogState>(null);
   const [departmentDialog, setDepartmentDialog] = useState<{ department: OrgDepartment | null } | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
+  const [topOpen, setTopOpen] = useState(false);
 
   function reload() {
     startTransition(async () => {
@@ -78,8 +109,12 @@ export function OrgChartView() {
     return error ? <p className="text-sm text-destructive">{error}</p> : <Skeleton className="h-[480px] w-full" />;
   }
 
+  const labels = chart.labels;
+  const label: LabelFn = (key) => labels[key]?.trim() || t(ORG_LABEL_DEFAULTS[key]);
   const departments = [...chart.departments].sort((a, b) => a.position - b.position);
   const peopleById = new Map(chart.people.map((p) => [p.id, p]));
+  const topPerson = chart.topPersonId ? peopleById.get(chart.topPersonId) : undefined;
+  const showTop = !!topPerson || editing;
   const stats = orgStats(chart);
   const locations = orgLocations(chart);
   const columnCount = Math.max(departments.length, 1);
@@ -92,6 +127,10 @@ export function OrgChartView() {
         <div className="flex flex-wrap items-center justify-end gap-2">
           {editing && (
             <>
+              <Button size="sm" variant="outline" onClick={() => setLabelsOpen(true)}>
+                <Type />
+                {t("orgChart.chartText")}
+              </Button>
               <Button size="sm" variant="outline" onClick={() => setPeopleOpen(true)}>
                 <Users />
                 {t("orgChart.people")}
@@ -114,31 +153,65 @@ export function OrgChartView() {
         <div className="relative" style={{ minWidth: columnCount * 165 }}>
           {/* Title, with the counts to its right. */}
           <div className="relative flex flex-col items-center">
-            <div className={cn("rounded-md px-12 py-3 text-center shadow-sm", DARK_BOX)}>
-              <div className="text-lg font-bold">{t("orgChart.chartTitle")}</div>
+            <EditableBox
+              editing={editing}
+              label={t("orgChart.editChartText")}
+              onEdit={() => setLabelsOpen(true)}
+              className={cn("rounded-md px-12 py-3 text-center shadow-sm", DARK_BOX)}
+            >
+              <div className="text-lg font-bold">{label("chartTitle")}</div>
               {chart.updatedAt && (
                 <div className="text-xs opacity-80">
                   {t("orgChart.asOf", { date: formatDate(locale, chart.updatedAt, { dateStyle: "medium" }) })}
                 </div>
               )}
-            </div>
+            </EditableBox>
             <div className="absolute top-0 right-0 flex gap-2">
-              <StatBox value={stats.headcount} label={t("orgChart.headcount")} className={DARK_BOX} />
-              <StatBox value={stats.fullTime} label={t("orgChart.fullTime")} className="border border-border bg-card" />
+              <StatBox value={stats.headcount} label={label("headcount")} className={DARK_BOX} />
+              <StatBox value={stats.fullTime} label={label("fullTime")} className="border border-border bg-card" />
               <StatBox
                 value={stats.partTime}
-                label={t("orgChart.partTime")}
+                label={label("partTime")}
                 className="border border-border bg-card"
                 valueClassName={PART_TIME_TEXT}
               />
               <StatBox
                 value={stats.openPositions}
-                label={t("orgChart.openPosition")}
+                label={label("openPosition")}
                 className={KIND_CLASSES.open}
               />
             </div>
-            {departments.length > 0 && <div className={cn("h-8 w-px", LINE)} />}
+            {(showTop || departments.length > 0) && <div className={cn("h-8 w-px", LINE)} />}
           </div>
+
+          {/* The top (CEO / Director) box, which every department hangs off. */}
+          {showTop && (
+            <div className="flex flex-col items-center">
+              {topPerson ? (
+                <EditableBox
+                  editing={editing}
+                  label={t("orgChart.editTop")}
+                  onEdit={() => setTopOpen(true)}
+                  className={cn("min-w-48 rounded-md px-6 py-2 text-center shadow-sm", KIND_CLASSES.pic)}
+                >
+                  <div className={cn("text-base font-bold", topPerson.partTime ? PART_TIME_TEXT : "text-foreground")}>
+                    {editing ? topPerson.name : <PersonName person={topPerson}>{topPerson.name}</PersonName>}
+                  </div>
+                  <div className="text-xs text-muted-foreground">{label("topTitle")}</div>
+                </EditableBox>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTopOpen(true)}
+                  className="flex min-w-48 items-center justify-center gap-1 rounded-md border border-dashed border-border px-6 py-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <Plus className="size-3.5" />
+                  {t("orgChart.addTop")}
+                </button>
+              )}
+              {departments.length > 0 && <div className={cn("h-8 w-px", LINE)} />}
+            </div>
+          )}
 
           {departments.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">{t("orgChart.empty")}</p>
@@ -155,6 +228,7 @@ export function OrgChartView() {
                     .filter((n) => n.departmentId === dept.id)
                     .sort((a, b) => a.position - b.position)}
                   peopleById={peopleById}
+                  label={label}
                   editing={editing}
                   isFirst={index === 0}
                   isLast={index === departments.length - 1}
@@ -174,10 +248,10 @@ export function OrgChartView() {
           )}
 
           <div className="mt-10 flex flex-wrap items-end justify-between gap-6">
-            <Legend />
+            <Legend label={label} />
             {locations.length > 0 && (
               <div className="max-w-xl min-w-72 flex-1 space-y-2">
-                <h3 className="text-sm font-semibold text-foreground">{t("orgChart.teamLocations")}</h3>
+                <h3 className="text-sm font-semibold text-foreground">{label("teamLocations")}</h3>
                 <div className="flex flex-wrap gap-2">
                   {locations.map(({ location, people }) => (
                     <div key={location} className="rounded-md border border-border bg-card px-3 py-2">
@@ -188,7 +262,9 @@ export function OrgChartView() {
                         {people.map((p, i) => (
                           <span key={p.id}>
                             {i > 0 && ", "}
-                            <span className={p.partTime ? PART_TIME_TEXT : undefined}>{p.name}</span>
+                            <PersonName person={p} className={p.partTime ? PART_TIME_TEXT : undefined}>
+                              {p.name}
+                            </PersonName>
                           </span>
                         ))}
                       </div>
@@ -207,6 +283,7 @@ export function OrgChartView() {
           node={nodeDialog.node}
           department={nodeDialog.department}
           people={chart.people}
+          staffUsernames={chart.staffUsernames}
           onClose={() => setNodeDialog(null)}
           onSaved={() => {
             setNodeDialog(null);
@@ -226,7 +303,52 @@ export function OrgChartView() {
         />
       )}
       {peopleOpen && <PeopleDialog chart={chart} onClose={() => setPeopleOpen(false)} onChanged={reload} />}
+      {labelsOpen && (
+        <LabelsDialog
+          labels={chart.labels}
+          onClose={() => setLabelsOpen(false)}
+          onSaved={() => {
+            setLabelsOpen(false);
+            reload();
+          }}
+        />
+      )}
+      {topOpen && (
+        <TopDialog
+          person={topPerson ?? null}
+          people={chart.people}
+          staffUsernames={chart.staffUsernames}
+          title={labels.topTitle ?? ""}
+          onClose={() => setTopOpen(false)}
+          onSaved={() => {
+            setTopOpen(false);
+            reload();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** A box that opens an editor when clicked in edit mode, and is plain otherwise. */
+function EditableBox({
+  editing,
+  label,
+  onEdit,
+  className,
+  children,
+}: {
+  editing: boolean;
+  label: string;
+  onEdit: () => void;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (!editing) return <div className={className}>{children}</div>;
+  return (
+    <button type="button" onClick={onEdit} title={label} className={cn(className, "hover:ring-2 hover:ring-ring")}>
+      {children}
+    </button>
   );
 }
 
@@ -253,6 +375,7 @@ function DepartmentColumn({
   department,
   nodes,
   peopleById,
+  label,
   editing,
   isFirst,
   isLast,
@@ -266,6 +389,7 @@ function DepartmentColumn({
   department: OrgDepartment;
   nodes: OrgNode[];
   peopleById: Map<string, OrgPerson>;
+  label: LabelFn;
   editing: boolean;
   isFirst: boolean;
   isLast: boolean;
@@ -303,6 +427,7 @@ function DepartmentColumn({
           <NodeBox
             node={node}
             person={node.personId ? peopleById.get(node.personId) : undefined}
+            label={label}
             editing={editing}
             canMoveUp={index > 0}
             canMoveDown={index < nodes.length - 1}
@@ -332,6 +457,7 @@ function DepartmentColumn({
 function NodeBox({
   node,
   person,
+  label,
   editing,
   canMoveUp,
   canMoveDown,
@@ -340,6 +466,7 @@ function NodeBox({
 }: {
   node: OrgNode;
   person: OrgPerson | undefined;
+  label: LabelFn;
   editing: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -356,15 +483,17 @@ function NodeBox({
   } else if (node.note) {
     name = `${name} (${node.note})`;
   }
-  if (node.kind === "pic") subtitle.push(t("orgChart.pic"));
-  if (node.kind === "supporting") subtitle.push(t("orgChart.supporting"));
-  if (node.kind === "new") subtitle.push(partTime ? t("orgChart.newShort") : t("orgChart.newMember"));
-  if (node.kind === "open") subtitle.push(t("orgChart.openPosition"));
-  if (partTime) subtitle.push(t("orgChart.partTime"));
+  if (node.kind === "pic") subtitle.push(label("pic"));
+  if (node.kind === "supporting") subtitle.push(label("supporting"));
+  if (node.kind === "new") subtitle.push(partTime ? label("newShort") : label("newMember"));
+  if (node.kind === "open") subtitle.push(label("openPosition"));
+  if (partTime) subtitle.push(label("partTime"));
 
   const body = (
     <>
-      <div className={cn("text-sm font-semibold", partTime ? PART_TIME_TEXT : "text-foreground")}>{name}</div>
+      <div className={cn("text-sm font-semibold", partTime ? PART_TIME_TEXT : "text-foreground")}>
+        {editing ? name : <PersonName person={person}>{name}</PersonName>}
+      </div>
       {subtitle.length > 0 && (
         <div className={cn("text-[11px]", partTime ? PART_TIME_TEXT : "text-muted-foreground")}>
           {subtitle.join(" · ")}
@@ -422,22 +551,22 @@ function IconButton({
   );
 }
 
-function Legend() {
+function Legend({ label }: { label: LabelFn }) {
   const t = useT();
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-      <span className="font-semibold text-foreground">{t("orgChart.legend")}</span>
-      <LegendItem swatch={<span className={cn("h-4 w-7 rounded", KIND_CLASSES.new)} />} label={t("orgChart.legendNew")} />
-      <LegendItem swatch={<span className={cn("h-4 w-7 rounded", KIND_CLASSES.open)} />} label={t("orgChart.legendOpen")} />
+      <span className="font-semibold text-foreground">{label("legend")}</span>
+      <LegendItem swatch={<span className={cn("h-4 w-7 rounded", KIND_CLASSES.new)} />} label={label("legendNew")} />
+      <LegendItem swatch={<span className={cn("h-4 w-7 rounded", KIND_CLASSES.open)} />} label={label("legendOpen")} />
       <LegendItem
         swatch={
           <span className={cn("rounded border border-border bg-card px-1 text-xs font-semibold", PART_TIME_TEXT)}>{t("orgChart.partTimeSample")}</span>
         }
-        label={t("orgChart.legendPartTime")}
+        label={label("legendPartTime")}
       />
       <LegendItem
         swatch={<span className={cn("h-4 w-7 rounded", KIND_CLASSES.supporting)} />}
-        label={t("orgChart.legendSupporting")}
+        label={label("legendSupporting")}
       />
     </div>
   );

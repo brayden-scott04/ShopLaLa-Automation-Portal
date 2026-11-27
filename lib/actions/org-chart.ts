@@ -7,8 +7,11 @@ import { canManageProfiles } from "@/lib/roles";
 import {
   ORG_LOCATION_MAX,
   ORG_NAME_MAX,
+  ORG_LABEL_KEYS,
   ORG_NODE_KINDS,
+  guessUsername,
   type OrgChart,
+  type OrgLabels,
   type OrgNodeInput,
 } from "@/lib/org-chart-constants";
 import { getT } from "@/lib/i18n/server";
@@ -51,16 +54,17 @@ export async function getOrgChart(): Promise<Result<OrgChart>> {
   if (!session) return { data: null, error: "Unauthorized" };
 
   const client = await createClient();
-  const [deptRes, peopleRes, nodesRes, metaRes] = await Promise.all([
+  const [deptRes, peopleRes, nodesRes, metaRes, staffRes] = await Promise.all([
     client.from("org_chart_departments").select("id, name, position").order("position"),
-    client.from("org_chart_people").select("id, name, location, part_time").order("name"),
+    client.from("org_chart_people").select("id, name, location, part_time, username").order("name"),
     client
       .from("org_chart_nodes")
       .select("id, department_id, person_id, kind, title, note, position")
       .order("position"),
-    client.from("org_chart_meta").select("updated_at").eq("id", 1).maybeSingle(),
+    client.from("org_chart_meta").select("updated_at, top_person_id, labels").eq("id", 1).maybeSingle(),
+    client.from("staff").select("username").order("username"),
   ]);
-  const error = deptRes.error ?? peopleRes.error ?? nodesRes.error ?? metaRes.error;
+  const error = deptRes.error ?? peopleRes.error ?? nodesRes.error ?? metaRes.error ?? staffRes.error;
   if (error) return { data: null, error: error.message };
 
   return {
@@ -71,6 +75,7 @@ export async function getOrgChart(): Promise<Result<OrgChart>> {
         name: p.name,
         location: p.location,
         partTime: p.part_time,
+        username: p.username,
       })),
       nodes: (nodesRes.data ?? []).map((n) => ({
         id: n.id,
@@ -82,6 +87,9 @@ export async function getOrgChart(): Promise<Result<OrgChart>> {
         position: n.position,
       })),
       updatedAt: metaRes.data?.updated_at ?? null,
+      topPersonId: metaRes.data?.top_person_id ?? null,
+      labels: (metaRes.data?.labels ?? {}) as OrgLabels,
+      staffUsernames: (staffRes.data ?? []).map((s) => s.username as string),
       canEdit: canManageProfiles(session.role),
     },
     error: null,
@@ -144,13 +152,20 @@ export async function moveOrgDepartment(id: string, direction: -1 | 1): Promise<
 
 // ---- Boxes ----
 
-/** Finds a person by name (case-insensitive) or creates them, then saves their location/part-time. */
+/**
+ * Finds a person by name (case-insensitive) or creates them, then saves their details.
+ * `details: null` leaves an existing person's location and part-time flag as they are.
+ * `username` is the portal account they link to (`null` = none); `undefined` keeps an existing
+ * person's link and links a new person to the account their name matches ("Sook Teng" -> "sookteng").
+ */
 async function upsertPerson(
   db: ReturnType<typeof createServiceClient>,
   name: string,
-  location: string | null,
-  partTime: boolean
+  details: { location: string | null; partTime: boolean } | null,
+  username?: string | null
 ): Promise<{ id: string } | { error: string }> {
+  const location = details?.location ?? null;
+  const partTime = details?.partTime ?? false;
   const { data: existing, error: findError } = await db
     .from("org_chart_people")
     .select("id")
@@ -161,16 +176,36 @@ async function upsertPerson(
   if (existing) {
     const { error } = await db
       .from("org_chart_people")
-      .update({ name, location, part_time: partTime })
+      .update({
+        name,
+        ...(details ? { location, part_time: partTime } : {}),
+        ...(username !== undefined ? { username: username || null } : {}),
+      })
       .eq("id", existing.id);
-    return error ? { error: error.message } : { id: existing.id };
+    return error ? { error: await personError(error) } : { id: existing.id };
+  }
+
+  let link = username;
+  if (link === undefined) {
+    const { data: account } = await db
+      .from("staff")
+      .select("username")
+      .eq("username", guessUsername(name))
+      .maybeSingle();
+    link = account?.username ?? null;
   }
   const { data, error } = await db
     .from("org_chart_people")
-    .insert({ name, location, part_time: partTime })
+    .insert({ name, location, part_time: partTime, username: link || null })
     .select("id")
     .single();
-  return error ? { error: error.message } : { id: data.id };
+  return error ? { error: await personError(error) } : { id: data.id };
+}
+
+async function personError(error: { code?: string; message: string }): Promise<string> {
+  if (error.code === "23503") return await tr("errors.orgAccountMissing");
+  if (error.code === "23505") return await tr("errors.orgPersonExists");
+  return error.message;
 }
 
 export async function saveOrgNode(input: OrgNodeInput): Promise<Result<true>> {
@@ -196,7 +231,12 @@ export async function saveOrgNode(input: OrgNodeInput): Promise<Result<true>> {
     if (!name.value) return { data: null, error: await tr("errors.orgNameRequired") };
     const location = await cleanText(input.location, ORG_LOCATION_MAX);
     if ("error" in location) return { data: null, error: location.error };
-    const person = await upsertPerson(db, name.value, location.value, !!input.partTime);
+    const person = await upsertPerson(
+      db,
+      name.value,
+      { location: location.value, partTime: !!input.partTime },
+      input.username
+    );
     if ("error" in person) return { data: null, error: person.error };
     personId = person.id;
   }
@@ -256,6 +296,7 @@ export async function updateOrgPerson(input: {
   name: string;
   location: string;
   partTime: boolean;
+  username: string | null;
 }): Promise<Result<true>> {
   const { session, error } = await requireEditor();
   if (!session) return { data: null, error };
@@ -268,10 +309,9 @@ export async function updateOrgPerson(input: {
 
   const { error: e } = await createServiceClient()
     .from("org_chart_people")
-    .update({ name: name.value, location: location.value, part_time: input.partTime })
+    .update({ name: name.value, location: location.value, part_time: input.partTime, username: input.username || null })
     .eq("id", input.id);
-  if (e?.code === "23505") return { data: null, error: await tr("errors.orgPersonExists") };
-  if (e) return { data: null, error: e.message };
+  if (e) return { data: null, error: await personError(e) };
   await touch(session.username);
   return { data: true, error: null };
 }
@@ -281,6 +321,57 @@ export async function deleteOrgPerson(id: string): Promise<Result<true>> {
   const { session, error } = await requireEditor();
   if (!session) return { data: null, error };
   const { error: e } = await createServiceClient().from("org_chart_people").delete().eq("id", id);
+  if (e) return { data: null, error: e.message };
+  await touch(session.username);
+  return { data: true, error: null };
+}
+
+// ---- Top box and chart text ----
+
+/** Sets who sits in the top (CEO / Director) box; a blank name empties it. Unknown names are added. */
+export async function saveOrgTop(input: {
+  personName: string;
+  username?: string | null;
+  /** The box's title, e.g. "CEO / Director"; blank uses the default. Stored with the chart text. */
+  title: string;
+}): Promise<Result<true>> {
+  const { session, error } = await requireEditor();
+  if (!session) return { data: null, error };
+
+  const name = await cleanText(input.personName, ORG_NAME_MAX);
+  if ("error" in name) return { data: null, error: name.error };
+  const title = await cleanText(input.title, ORG_NAME_MAX);
+  if ("error" in title) return { data: null, error: title.error };
+
+  const db = createServiceClient();
+  let personId: string | null = null;
+  if (name.value) {
+    const person = await upsertPerson(db, name.value, null, input.username);
+    if ("error" in person) return { data: null, error: person.error };
+    personId = person.id;
+  }
+  const { data: meta } = await db.from("org_chart_meta").select("labels").eq("id", 1).maybeSingle();
+  const labels: OrgLabels = { ...((meta?.labels ?? {}) as OrgLabels) };
+  if (title.value) labels.topTitle = title.value;
+  else delete labels.topTitle;
+  const { error: e } = await db.from("org_chart_meta").upsert({ id: 1, top_person_id: personId, labels });
+  if (e) return { data: null, error: e.message };
+  await touch(session.username);
+  return { data: true, error: null };
+}
+
+/** Replaces the chart text overrides. Blank values are dropped, so they fall back to the defaults. */
+export async function saveOrgLabels(labels: OrgLabels): Promise<Result<true>> {
+  const { session, error } = await requireEditor();
+  if (!session) return { data: null, error };
+
+  const clean: OrgLabels = {};
+  for (const key of ORG_LABEL_KEYS) {
+    const v = await cleanText(labels[key], ORG_NAME_MAX);
+    if ("error" in v) return { data: null, error: v.error };
+    if (v.value) clean[key] = v.value;
+  }
+  const { error: e } = await createServiceClient().from("org_chart_meta").upsert({ id: 1, labels: clean });
   if (e) return { data: null, error: e.message };
   await touch(session.username);
   return { data: true, error: null };

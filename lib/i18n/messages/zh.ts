@@ -385,6 +385,17 @@ const zh: Messages = {
     notOnChart: "不在架构图上",
     confirmDeletePerson: "从整个架构图中移除 {name}？",
     deletePerson: "移除 {name}",
+    topTitle: "CEO / 董事",
+    addTop: "添加 CEO / 董事",
+    editTop: "编辑顶部方框",
+    topPersonHint: "选择已在架构图上的人员，或输入新名字。留空则清空此方框。",
+    topTitleLabel: "方框中显示的职位",
+    chartText: "架构图文字",
+    chartTextDescription: "修改架构图上的任何文字。留空则使用默认文字。输入的文字在英文和中文模式下都会显示。",
+    editChartText: "编辑架构图文字",
+    account: "门户账号",
+    noAccount: "无",
+    openProfile: "打开 {name} 的个人资料",
   },
   profile: {
     reporting: "汇报关系",
@@ -571,6 +582,7 @@ const zh: Messages = {
     orgTitleRequired: "请输入职位名称",
     orgTextTooLong: "不能超过 {max} 个字符",
     orgPersonExists: "架构图上已有同名人员",
+    orgAccountMissing: "该门户账号已不存在",
   },
 };
 

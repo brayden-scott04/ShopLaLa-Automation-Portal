@@ -59,7 +59,6 @@ export async function getStaffDirectory() {
   const { data, error: dbError } = await client
     .from("staff")
     .select("id, username, role, job_role")
-    .order("role", { ascending: true })
     .order("username", { ascending: true });
 
   return { data, error: dbError?.message ?? null };

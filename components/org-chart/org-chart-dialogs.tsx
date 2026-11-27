@@ -19,14 +19,20 @@ import {
   deleteOrgNode,
   deleteOrgPerson,
   saveOrgDepartment,
+  saveOrgLabels,
   saveOrgNode,
+  saveOrgTop,
   updateOrgPerson,
 } from "@/lib/actions/org-chart";
 import {
+  guessUsername,
+  ORG_LABEL_DEFAULTS,
+  ORG_LABEL_KEYS,
   ORG_LOCATION_MAX,
   ORG_NAME_MAX,
   ORG_NODE_KINDS,
   type OrgChart,
+  type OrgLabels,
   type OrgDepartment,
   type OrgNode,
   type OrgNodeKind,
@@ -44,6 +50,63 @@ const KIND_LABELS: Record<OrgNodeKind, MessageKey> = {
   open: "orgChart.kindOpen",
 };
 
+const SELECT_CLASS =
+  "h-8 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+/** Picks the portal account a chart person links to (their name then opens /team/<username>). */
+function AccountSelect({
+  value,
+  usernames,
+  onChange,
+  className,
+}: {
+  value: string;
+  usernames: string[];
+  onChange: (username: string) => void;
+  className?: string;
+}) {
+  const t = useT();
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={t("orgChart.account")}
+      className={cn(SELECT_CLASS, className)}
+    >
+      <option value="">{t("orgChart.noAccount")}</option>
+      {usernames.map((u) => (
+        <option key={u} value={u}>
+          {u}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * Account picker state for a name input: follows the person picked (their saved link) or, for a new
+ * name, the account it matches, until staff choose an account by hand.
+ */
+function useAccountForName(initial: string, people: OrgPerson[], usernames: string[]) {
+  const [account, setAccount] = useState(initial);
+  const [touched, setTouched] = useState(false);
+  function nameChanged(name: string) {
+    const match = people.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+    if (match) {
+      setAccount(match.username ?? "");
+      setTouched(false);
+    } else if (!touched) {
+      const guess = guessUsername(name);
+      setAccount(usernames.includes(guess) ? guess : "");
+    }
+  }
+  function choose(username: string) {
+    setAccount(username);
+    setTouched(true);
+  }
+  return { account, nameChanged, choose };
+}
+
 /** Distinct locations already in use, for the location input's suggestions. */
 function knownLocations(people: OrgPerson[]): string[] {
   return Array.from(new Set(people.map((p) => p.location).filter((l): l is string => !!l))).sort();
@@ -53,12 +116,14 @@ export function NodeDialog({
   node,
   department,
   people,
+  staffUsernames,
   onClose,
   onSaved,
 }: {
   node: OrgNode | null;
   department: OrgDepartment;
   people: OrgPerson[];
+  staffUsernames: string[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -70,12 +135,14 @@ export function NodeDialog({
   const [note, setNote] = useState(node?.note ?? "");
   const [location, setLocation] = useState(current?.location ?? "");
   const [partTime, setPartTime] = useState(current?.partTime ?? false);
+  const { account, nameChanged, choose } = useAccountForName(current?.username ?? "", people, staffUsernames);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Picking an existing person fills in their saved location and part-time flag.
+  // Picking an existing person fills in their saved location, part-time flag and account.
   function changePerson(name: string) {
     setPersonName(name);
+    nameChanged(name);
     const match = people.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
     if (match) {
       setLocation(match.location ?? "");
@@ -95,6 +162,7 @@ export function NodeDialog({
       note,
       location,
       partTime,
+      username: account || null,
     });
     setBusy(false);
     if (res.error) setError(res.error);
@@ -188,6 +256,10 @@ export function NodeDialog({
                     <Checkbox checked={partTime} onCheckedChange={(c) => setPartTime(c === true)} />
                     {t("orgChart.partTime")}
                   </label>
+                </div>
+                <div>
+                  <Label className="mb-1">{t("orgChart.account")}</Label>
+                  <AccountSelect value={account} usernames={staffUsernames} onChange={choose} />
                 </div>
                 <p className="-mt-2 text-xs text-muted-foreground">{t("orgChart.personSharedHint")}</p>
               </>
@@ -317,6 +389,7 @@ export function PeopleDialog({
                 <th className="py-1.5 pr-2 font-medium">{t("orgChart.name")}</th>
                 <th className="py-1.5 pr-2 font-medium">{t("orgChart.location")}</th>
                 <th className="py-1.5 pr-2 font-medium">{t("orgChart.partTime")}</th>
+                <th className="py-1.5 pr-2 font-medium">{t("orgChart.account")}</th>
                 <th className="py-1.5 pr-2 font-medium">{t("orgChart.columns")}</th>
                 <th className="w-8" />
               </tr>
@@ -324,8 +397,9 @@ export function PeopleDialog({
             <tbody>
               {chart.people.map((person) => (
                 <PersonRow
-                  key={`${person.id}:${person.name}:${person.location}:${person.partTime}`}
+                  key={`${person.id}:${person.name}:${person.location}:${person.partTime}:${person.username}`}
                   person={person}
+                  staffUsernames={chart.staffUsernames}
                   departments={Array.from(
                     new Set(
                       chart.nodes
@@ -347,10 +421,12 @@ export function PeopleDialog({
 
 function PersonRow({
   person,
+  staffUsernames,
   departments,
   onChanged,
 }: {
   person: OrgPerson;
+  staffUsernames: string[];
   departments: string[];
   onChanged: () => void;
 }) {
@@ -359,12 +435,13 @@ function PersonRow({
   const [location, setLocation] = useState(person.location ?? "");
   const [error, setError] = useState<string | null>(null);
 
-  async function save(next: { name?: string; location?: string; partTime?: boolean }) {
-    const merged = { name, location, partTime: person.partTime, ...next };
+  async function save(next: { name?: string; location?: string; partTime?: boolean; username?: string | null }) {
+    const merged = { name, location, partTime: person.partTime, username: person.username, ...next };
     if (
       merged.name.trim() === person.name &&
       merged.location.trim() === (person.location ?? "") &&
-      merged.partTime === person.partTime
+      merged.partTime === person.partTime &&
+      merged.username === person.username
     ) {
       return;
     }
@@ -412,6 +489,14 @@ function PersonRow({
           <Checkbox checked={person.partTime} onCheckedChange={(c) => save({ partTime: c === true })} />
         </div>
       </td>
+      <td className="py-1.5 pr-2">
+        <AccountSelect
+          value={person.username ?? ""}
+          usernames={staffUsernames}
+          onChange={(u) => save({ username: u || null })}
+          className="min-w-28"
+        />
+      </td>
       <td className="py-1.5 pr-2 text-xs leading-8 text-muted-foreground">
         {departments.length ? departments.join(", ") : t("orgChart.notOnChart")}
       </td>
@@ -428,5 +513,155 @@ function PersonRow({
         </Button>
       </td>
     </tr>
+  );
+}
+
+/** The top (CEO / Director) box: who sits in it, their account, and the title shown under them. */
+export function TopDialog({
+  person,
+  people,
+  staffUsernames,
+  title,
+  onClose,
+  onSaved,
+}: {
+  person: OrgPerson | null;
+  people: OrgPerson[];
+  staffUsernames: string[];
+  /** The saved title override; blank means the default. */
+  title: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const [personName, setPersonName] = useState(person?.name ?? "");
+  const [boxTitle, setBoxTitle] = useState(title);
+  const { account, nameChanged, choose } = useAccountForName(person?.username ?? "", people, staffUsernames);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const res = await saveOrgTop({ personName, username: account || null, title: boxTitle });
+    setBusy(false);
+    if (res.error) setError(res.error);
+    else onSaved();
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+          <DialogHeader>
+            <DialogTitle>{t("orgChart.editTop")}</DialogTitle>
+          </DialogHeader>
+          <DialogBody className="space-y-4">
+            <div>
+              <Label className="mb-1">{t("orgChart.person")}</Label>
+              <Input
+                autoFocus
+                list="org-chart-top-people"
+                value={personName}
+                maxLength={ORG_NAME_MAX}
+                onChange={(e) => {
+                  setPersonName(e.target.value);
+                  nameChanged(e.target.value);
+                }}
+              />
+              <datalist id="org-chart-top-people">
+                {people.map((p) => (
+                  <option key={p.id} value={p.name} />
+                ))}
+              </datalist>
+              <p className="mt-1 text-xs text-muted-foreground">{t("orgChart.topPersonHint")}</p>
+            </div>
+            <div>
+              <Label className="mb-1">{t("orgChart.account")}</Label>
+              <AccountSelect value={account} usernames={staffUsernames} onChange={choose} />
+            </div>
+            <div>
+              <Label className="mb-1">{t("orgChart.topTitleLabel")}</Label>
+              <Input
+                value={boxTitle}
+                maxLength={ORG_NAME_MAX}
+                placeholder={t("orgChart.topTitle")}
+                onChange={(e) => setBoxTitle(e.target.value)}
+              />
+            </div>
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? t("common.saving") : t("common.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Every piece of fixed wording on the chart. Blank fields fall back to the translated default. */
+export function LabelsDialog({
+  labels,
+  onClose,
+  onSaved,
+}: {
+  labels: OrgLabels;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const [values, setValues] = useState<OrgLabels>(labels);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const res = await saveOrgLabels(values);
+    setBusy(false);
+    if (res.error) setError(res.error);
+    else onSaved();
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+          <DialogHeader>
+            <DialogTitle>{t("orgChart.chartText")}</DialogTitle>
+            <DialogDescription>{t("orgChart.chartTextDescription")}</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="grid gap-3 sm:grid-cols-2">
+            {ORG_LABEL_KEYS.map((key, i) => (
+              <div key={key}>
+                <Label className="mb-1 text-xs text-muted-foreground">{t(ORG_LABEL_DEFAULTS[key])}</Label>
+                <Input
+                  autoFocus={i === 0}
+                  value={values[key] ?? ""}
+                  maxLength={ORG_NAME_MAX}
+                  placeholder={t(ORG_LABEL_DEFAULTS[key])}
+                  onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
+                />
+              </div>
+            ))}
+            {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? t("common.saving") : t("common.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

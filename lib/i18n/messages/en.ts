@@ -388,6 +388,17 @@ const en = {
     notOnChart: "Not on the chart",
     confirmDeletePerson: "Remove {name} from the whole chart?",
     deletePerson: "Remove {name}",
+    topTitle: "CEO / Director",
+    addTop: "Add CEO / Director",
+    editTop: "Edit top box",
+    topPersonHint: "Pick someone already on the chart, or type a new name. Leave blank to empty the box.",
+    topTitleLabel: "Title shown in the box",
+    chartText: "Chart text",
+    chartTextDescription: "Change any wording on the chart. Leave a field blank to use the default. Text you enter shows in both English and 中文.",
+    editChartText: "Edit chart text",
+    account: "Portal account",
+    noAccount: "None",
+    openProfile: "Open {name}’s profile",
   },
   profile: {
     reporting: "Reporting",
@@ -578,6 +589,7 @@ const en = {
     orgTitleRequired: "Enter a position title",
     orgTextTooLong: "Must be {max} characters or fewer",
     orgPersonExists: "Someone with that name is already on the chart",
+    orgAccountMissing: "That portal account no longer exists",
   },
 } as const;
 
