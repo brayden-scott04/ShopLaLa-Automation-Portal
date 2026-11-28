@@ -850,8 +850,8 @@
     "semantic_hash": ""
   },
   "app/(portal)/others/company-inbox/page.tsx": {
-    "mtime": 1795846781.4676528,
-    "ast_hash": "6a9ee2e9306eb8bed962e492214cd2d5",
+    "mtime": 1795848208.6937163,
+    "ast_hash": "f0fbe8f743021cef25f9b1d7b3f470a2",
     "semantic_hash": ""
   },
   "app/(portal)/others/company-inbox/thread-view.tsx": {

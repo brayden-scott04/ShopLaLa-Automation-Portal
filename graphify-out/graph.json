@@ -38608,7 +38608,7 @@
       "context": "call",
       "confidence": "EXTRACTED",
       "source_file": "app/(portal)/others/company-inbox/page.tsx",
-      "source_location": "L596",
+      "source_location": "L599",
       "weight": 1.0,
       "source": "app_portal_others_company_inbox_page_companyinboxpage",
       "target": "app_portal_others_company_inbox_page_formatdate",
@@ -92037,5 +92037,5 @@
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "766a596263cd2ce1a0eb7d9d6112bf175fb53832"
+  "built_at_commit": "422f65a4fa48a64f5b23facf7640b187dd2c5be1"
 }

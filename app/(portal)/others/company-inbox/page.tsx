@@ -578,15 +578,18 @@ export default function CompanyInboxPage() {
                                   unread ? "font-bold text-foreground" : "text-muted-foreground"
                                 )}
                               >
-                                {msg.replied && (
-                                  <span title="Replied">
-                                    <CircleCheck className="size-3.5 text-primary" />
-                                  </span>
-                                )}
+                                {/* A replied email shows REPLIED in place of READ. The
+                                    customer's follow-up is a new message, so it
+                                    arrives as UNREAD on its own row. */}
                                 {!inTrash &&
                                   (unread ? (
                                     <span className="rounded bg-primary px-1.5 py-px text-[10px] font-bold tracking-wide text-primary-foreground">
                                       UNREAD
+                                    </span>
+                                  ) : msg.replied ? (
+                                    <span className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-1.5 py-px text-[10px] font-semibold tracking-wide text-primary">
+                                      <CircleCheck className="size-3" />
+                                      REPLIED
                                     </span>
                                   ) : (
                                     <span className="rounded border border-border bg-background/60 px-1.5 py-px text-[10px] font-medium tracking-wide text-muted-foreground">
