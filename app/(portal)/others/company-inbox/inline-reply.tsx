@@ -89,8 +89,8 @@ export function InlineReply({
 
   const isForward = mode === "forward";
   const own = ownAddress.toLowerCase();
-  const replyTo = detail.fromAddress ? [detail.fromAddress] : [];
-  const replyAllTo = [detail.fromAddress, ...detail.to.map((a) => a.address)].filter(
+  const replyTo = detail.replyAddress ? [detail.replyAddress] : [];
+  const replyAllTo = [detail.replyAddress, ...detail.to.map((a) => a.address)].filter(
     (a, i, arr) => a && a.toLowerCase() !== own && arr.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i
   );
   const replyAllCc = detail.cc.map((a) => a.address).filter((a) => a && a.toLowerCase() !== own);
@@ -103,7 +103,7 @@ export function InlineReply({
   const canSend =
     hasBody &&
     !isPending &&
-    (isForward ? toAddresses.length > 0 && !invalidRecipient : !!detail.fromAddress);
+    (isForward ? toAddresses.length > 0 && !invalidRecipient : !!detail.replyAddress);
   const dirty = hasBody || to.trim() !== "" || cc.trim() !== "";
 
   // Report the draft upward whenever it changes.
@@ -198,7 +198,7 @@ export function InlineReply({
                     setModeMenuOpen(false);
                     startMode(m.value);
                   }}
-                  disabled={m.value !== "forward" && !detail.fromAddress}
+                  disabled={m.value !== "forward" && !detail.replyAddress}
                   className={cn(
                     "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50",
                     m.value === mode && "font-medium text-foreground"

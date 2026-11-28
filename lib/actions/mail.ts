@@ -101,6 +101,12 @@ export interface MailDetail {
   uid: number;
   from: string;
   fromAddress: string;
+  /**
+   * Where a reply should go: the Reply-To header when the message has one
+   * (relay senders like Shopify's contact form send From mailer@shopify.com
+   * with the customer in Reply-To), otherwise `fromAddress`.
+   */
+  replyAddress: string;
   to: MailAddress[];
   cc: MailAddress[];
   subject: string;
@@ -277,6 +283,8 @@ async function withMailClient<T>(
 /** The parts of a message every consumer reads — see fetchMessages. */
 interface LoadedMessage {
   from: MailAddress | null;
+  /** First Reply-To address, if the message carries one. */
+  replyTo: MailAddress | null;
   to: MailAddress[];
   cc: MailAddress[];
   subject: string;
@@ -390,8 +398,10 @@ async function fetchMessages(client: ImapFlow, uids: number[]): Promise<Map<numb
           : extractText(parsedBody);
     }
     const from = head.from?.value?.[0];
+    const replyTo = flattenAddresses(head.replyTo).find((a) => EMAIL_RE.test(a.address)) ?? null;
     out.set(m.uid, {
       from: from?.address ? { name: from.name || from.address, address: from.address } : null,
+      replyTo: replyTo ?? shopifyCustomerAddress(from?.address, text),
       to: flattenAddresses(head.to),
       cc: flattenAddresses(head.cc),
       subject: head.subject || "(no subject)",
@@ -438,11 +448,27 @@ async function cachedFetchMessages(
   return out;
 }
 
+/**
+ * Fallback for Shopify notifications that arrive without a Reply-To: the
+ * contact form's body lists the customer as an "Email: x@y" line.
+ */
+function shopifyCustomerAddress(fromAddress: string | undefined, text: string): MailAddress | null {
+  if (!fromAddress || !/@shopify\.com$/i.test(fromAddress)) return null;
+  const match = text.match(/^\s*E-?mail\s*:\s*<?([^\s<>]+@[^\s<>]+\.[^\s<>]+?)>?\s*$/im);
+  return match ? { name: match[1], address: match[1] } : null;
+}
+
+/** The address a reply goes to: Reply-To when present, else From. */
+function replyTargetOf(msg: LoadedMessage): MailAddress | null {
+  return msg.replyTo ?? msg.from;
+}
+
 function toMailDetail(uid: number, msg: LoadedMessage): MailDetail {
   return {
     uid,
     from: msg.from?.name || msg.from?.address || "Unknown",
     fromAddress: msg.from?.address ?? "",
+    replyAddress: replyTargetOf(msg)?.address ?? "",
     to: msg.to,
     cc: msg.cc,
     subject: msg.subject,
@@ -981,19 +1007,20 @@ async function sendMailReplyImpl(accountId: MailAccountId, input: SendMailInput)
       : "Unknown sender";
     const originalText = original.text;
 
+    const replyTarget = replyTargetOf(original)?.address;
     let to: string[];
     let cc: string[];
     if (input.mode === "forward") {
       to = forwardTo;
       cc = forwardCc;
     } else if (input.mode === "reply") {
-      to = originalFrom?.address ? dedupeAddresses([originalFrom.address], auth.user) : [];
+      to = replyTarget ? dedupeAddresses([replyTarget], auth.user) : [];
       cc = [];
     } else {
       const originalTo = original.to.map((a) => a.address);
       const originalCc = original.cc.map((a) => a.address);
       to = dedupeAddresses(
-        [...(originalFrom?.address ? [originalFrom.address] : []), ...originalTo],
+        [...(replyTarget ? [replyTarget] : []), ...originalTo],
         auth.user
       );
       cc = dedupeAddresses(originalCc, auth.user);

@@ -683,7 +683,7 @@ export default function CompanyInboxPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={!anchor.fromAddress}
+                              disabled={!anchor.replyAddress}
                               onClick={() => startReply("reply")}
                               title="Reply"
                               className="text-muted-foreground"
@@ -694,7 +694,7 @@ export default function CompanyInboxPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={!anchor.fromAddress}
+                              disabled={!anchor.replyAddress}
                               onClick={() => startReply("replyAll")}
                               title="Reply all"
                               className="text-muted-foreground"
