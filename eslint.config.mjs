@@ -31,6 +31,8 @@ const I18N_ENFORCED = [
   "components/ppc-top-up-chart.tsx",
   "components/core-values.tsx",
   "components/notifications/**",
+  "components/feedback/**",
+  "app/(portal)/others/feedback/**",
 ];
 
 const LATIN = "/[A-Za-z]/";

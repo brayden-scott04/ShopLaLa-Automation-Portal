@@ -515,6 +515,25 @@ enforced in `setTaskDone`) or delete.
 `updateTrackedTask` / `deleteTrackedTask` because `lib/actions/calendar.ts` already exports
 `createTask` etc. through the `lib/actions/index.ts` barrel.
 
+### Feedback (`feedback`, `feedback_events`)
+
+Backs the **Feedback** button fixed at the bottom right of every portal page (`components/feedback/feedback-widget.tsx`,
+mounted in `app/(portal)/layout.tsx`) and the `/others/feedback` page that lists what was sent. DDL:
+`sql/feedback_migration.sql`, run by hand. Both tables have RLS on with **no policies**; all access is the service client
+in `lib/actions/feedback.ts` after its checks.
+
+- **Submitting** (`submitFeedback`) needs only a session: category (`general` | `technical` | `data_accuracy` |
+  `suggestion` | `other`, `FEEDBACK_CATEGORIES` in `lib/feedback-constants.ts`, must match the CHECK), an optional comment, and the
+  page path + query it was sent from. The page name is derived from the path at display time (`usePageLabel()`).
+- **Hiding**: the small x on the button sets `feedback-widget-hidden` in localStorage; a thin tab at the right edge
+  brings it back. Per browser, not per account.
+- **Reading** needs access to Others → Feedback (`listFeedback`). It is a normal gated nav item, so nobody but admins sees
+  it until granted from Manage access.
+- **Notes, Mark resolved / Reopen and Delete** need edit access (`requireItemEdit`). Each note / resolve / reopen is a
+  `feedback_events` row labelled with the actor (`kind` = `note` | `resolved` | `reopened`, with an optional `body`);
+  `feedback.status` / `resolved_by` / `resolved_at` hold the current state. Delete is a hard delete (cascades to events)
+  behind a confirmation dialog.
+
 ### Calendar recurrence (`/others/calendar`)
 
 A task is one `calendar_tasks` row; recurring ones are expanded client-side by `expandTask()` in
@@ -848,7 +867,7 @@ also feeds the dashboard's "Your access" grid, the Manage Users access editor, t
 | Supply Chain (`supplyChain` / `/supply-chain`) | Partners, Sourcing\*, Orders\*, Shipments\*, Automations\* |
 | Market Ops (`marketOps` / `/market-ops`) | Products, Price List, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
 | Visual (`visual` / `/visual`) | Listing Score\* |
-| Others (`others` / `/others`) | Calendar, Finance\*, Tasks, Company Inbox |
+| Others (`others` / `/others`) | Calendar, Finance\*, Tasks, Company Inbox, Feedback |
 
 \* = placeholder page (`components/placeholder-page.tsx`), still grantable per user like any other.
 

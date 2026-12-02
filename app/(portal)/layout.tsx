@@ -1,9 +1,11 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { getMyPermissions } from "@/lib/permissions";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { DashboardLink } from "@/components/dashboard-link";
+import { FeedbackWidget } from "@/components/feedback/feedback-widget";
 
 export default async function PortalLayout({
   children,
@@ -41,6 +43,9 @@ export default async function PortalLayout({
           <DashboardLink />
           {children}
         </main>
+        <Suspense fallback={null}>
+          <FeedbackWidget />
+        </Suspense>
       </div>
     </div>
   );

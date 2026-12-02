@@ -13,6 +13,7 @@ import {
   Landmark,
   ListChecks,
   Megaphone,
+  MessageSquareText,
   Package,
   CircleDollarSign,
   PackageSearch,
@@ -293,6 +294,13 @@ export const companyInbox = defineNavItem({
   section: "others",
 });
 
+export const feedback = defineNavItem({
+  name: "Feedback",
+  description: "Feedback staff send from the button at the bottom right of every page",
+  icon: MessageSquareText,
+  section: "others",
+});
+
 export const NAV_GROUPS: NavGroup[] = [
   {
     section: "dashboard",
@@ -341,6 +349,6 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Others",
     basePath: BASE_PATHS.others,
     colorVar: "--nav-others",
-    items: [calendar, finance, tasks, companyInbox],
+    items: [calendar, finance, tasks, companyInbox, feedback],
   },
 ];

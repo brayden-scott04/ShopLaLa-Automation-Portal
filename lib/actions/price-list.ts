@@ -143,7 +143,10 @@ export async function getPriceList(): Promise<Result<PriceListData>> {
   }
   if (factoriesRes.error) return { data: null, error: factoriesRes.error.message };
   if (plansRes.error) return { data: null, error: plansRes.error.message };
-  if (fxRes.error) return { data: null, error: fxRes.error.message };
+  // PGRST205 = table not found (sql/price_list_settings_migration.sql not run yet). The rate is a
+  // setting with a sensible default, so that shouldn't take the whole page down; saving a new
+  // rate still fails loudly until the table exists.
+  if (fxRes.error && fxRes.error.code !== "PGRST205") return { data: null, error: fxRes.error.message };
 
   const exchangeRate: ExchangeRate = {
     rmbPerUsd: num(fxRes.data?.rmb_per_usd) ?? DEFAULT_RMB_PER_USD,
@@ -235,7 +238,12 @@ export async function saveExchangeRate(rmbPerUsd: number): Promise<Result<Exchan
       { id: 1, rmb_per_usd: rate.rmbPerUsd, updated_at: rate.updatedAt, updated_by: rate.updatedBy },
       { onConflict: "id" }
     );
-  if (writeError) return { data: null, error: writeError.message };
+  if (writeError) {
+    if (writeError.code === "PGRST205") {
+      return { data: null, error: "Run sql/price_list_settings_migration.sql in Supabase first" };
+    }
+    return { data: null, error: writeError.message };
+  }
   return { data: rate, error: null };
 }
 
