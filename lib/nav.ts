@@ -14,6 +14,7 @@ import {
   ListChecks,
   Megaphone,
   Package,
+  CircleDollarSign,
   PackageSearch,
   Rocket,
   Tag,
@@ -171,6 +172,13 @@ export const products = defineNavItem({
   section: "marketOps",
 });
 
+export const priceList = defineNavItem({
+  name: "Price List",
+  description: "Current Amazon price vs ideal range, with profit at each price",
+  icon: CircleDollarSign,
+  section: "marketOps",
+});
+
 export const inventory = defineNavItem({
   name: "Inventory",
   description: "Stock levels across marketplaces",
@@ -307,6 +315,7 @@ export const NAV_GROUPS: NavGroup[] = [
     colorVar: "--nav-market-ops",
     items: [
       products,
+      priceList,
       inventory,
       advertisements,
       masterList,

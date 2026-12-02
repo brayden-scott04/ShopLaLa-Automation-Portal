@@ -702,6 +702,31 @@ The DDL and seed are in `sql/supply_partners_migration.sql`, which is run by han
   - `setPartnerField` rejects any key that is not in the registry.
 - Server actions are in `lib/actions/partners.ts`. Reads use the RLS client and writes use the service client, gated by `isAllowed(…, "supplyChain", "partners")`.
 
+### Price List (`sku_price_ranges`)
+
+Backs `/market-ops/price-list` (Market Ops, below Products). For every US SKU it shows the current Amazon price against a staff-set **Low / Ideal / High** range, with profit at each price. It replaces the "Portal HOME PAGE" pricing columns of `ShopLaLa Pricing (US).xlsx`. DDL is in `sql/sku_price_ranges_migration.sql`, and the sheet import is in `sql/sku_price_ranges_seed.sql` (897 rows, `on conflict do nothing`). Both are run by hand.
+
+- **Rows**: NA-region `sku_master_list` SKUs in Master List order, plus any SKU that has only a range row.
+- **`sku_price_ranges`** is one row per SKU and holds only what no other table has:
+  - `ideal_price`, `low_price`, `high_price` and `flexibility`.
+  - `pcs_per_set`, for "Ideal $/PC".
+  - `storage_usd` and `sheet_fixed_cost_usd`, both from the sheet.
+  - `range_updated_at` / `range_updated_by`. These are stamped by `savePriceRange` only when one of the three prices changes. A null `by` means the value was imported from the sheet.
+  - There is **no** `low ≤ ideal ≤ high` CHECK, because 8 sheet rows break that order. `savePriceRange` enforces the order on edit, and the page flags those rows.
+- **Joined live in `getPriceList()`** (`lib/actions/price-list.ts`):
+  - **Current price and FBA fee**: the latest US `fba_fee_snapshots` (`sales_price`, then `your_price`).
+  - **Landing cost and factory**: `product_prices`.
+  - **Active plan**: `price_change_plans`.
+- **Profit model** (`lib/price-list.ts`, which matches the sheet): profit = price × (1 − 39.5%) − fixed cost.
+  - The 39.5% is 15% referral, 10% PPC, 8.5% returns and 6% misc.
+  - Fixed cost = landing (RMB ÷ the page's exchange rate) + FBA fee + storage.
+  - The exchange rate is staff-editable from the page toolbar. It lives in **`price_list_settings`**, a one-row table (`id = 1`) with `rmb_per_usd`, `updated_at` and `updated_by`, written by `saveExchangeRate` (edit access to `price-list`, rate between 3 and 15). DDL and the 6.9 seed are in `sql/price_list_settings_migration.sql`. With no row, the page uses `DEFAULT_RMB_PER_USD` (6.9). The page falls back to `sheet_fixed_cost_usd` when the landing cost or the FBA fee is missing.
+  - Break-even is the price where profit is $0.
+- **Who can do what:**
+  - Range edits need edit access to `price-list`.
+  - Starting a plan from the expanded row calls `createPricePlan` (US marketplace), so it needs edit access to **Price Change Plans**. The page passes `canCreatePlans` so the button is hidden from everyone else.
+  - Reads use the RLS client. Writes use the service client.
+
 ### Product prices (`product_prices`)
 
 Backs `/market-ops/products`: the factory price list, in RMB, grouped by factory. DDL is in `sql/product_prices_migration.sql`.
@@ -821,7 +846,7 @@ also feeds the dashboard's "Your access" grid, the Manage Users access editor, t
 |---|---|
 | Dashboard (`dashboard` / `/dashboard`) | Goal vs Performance\*, Profit Analytics |
 | Supply Chain (`supplyChain` / `/supply-chain`) | Partners, Sourcing\*, Orders\*, Shipments\*, Automations\* |
-| Market Ops (`marketOps` / `/market-ops`) | Products, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
+| Market Ops (`marketOps` / `/market-ops`) | Products, Price List, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
 | Visual (`visual` / `/visual`) | Listing Score\* |
 | Others (`others` / `/others`) | Calendar, Finance\*, Tasks, Company Inbox |
 
