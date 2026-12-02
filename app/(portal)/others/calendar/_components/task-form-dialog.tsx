@@ -79,7 +79,7 @@ export function TaskFormDialog({
   const [members, setMembers] = useState<{ username: string; label: string }[]>([]);
   const [sharedWith, setSharedWith] = useState<Set<string>>(new Set());
   const [staffUsernames, setStaffUsernames] = useState<string[]>([]);
-  const [allDay, setAllDay] = useState(true);
+  const [allDay, setAllDay] = useState(false);
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("");
   const [repeatFreq, setRepeatFreq] = useState<RepeatFreq | "none">("none");
@@ -115,7 +115,8 @@ export function TaskFormDialog({
     if (open) {
       setError(null);
       setApplyToAll(false);
-      setAllDay(!task?.startTime);
+      // New events default to timed (start time shown); edits keep what was saved.
+      setAllDay(task ? !task.startTime : false);
       setStartTime(task?.startTime ?? "09:00");
       setEndTime(task?.endTime ?? "");
       setCopyOpen(false);

@@ -1,7 +1,7 @@
-# Graph Report - LaLaGreen-Automation-Portal  (2026-12-02)
+# Graph Report - LaLaGreen-Automation-Portal  (2026-12-03)
 
 ## Corpus Check
-- 266 files · ~218,047 words
+- 266 files · ~218,065 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
@@ -10,7 +10,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `abb2d029`
+- Built from commit: `ccaab5ca`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
