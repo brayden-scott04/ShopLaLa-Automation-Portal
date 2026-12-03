@@ -16,6 +16,8 @@ async function tr(key: MessageKey, vars?: Vars): Promise<string> {
 }
 
 const USERNAME_PATTERN = /^[a-z0-9_-]{3,32}$/;
+/** Static routes under /team/<username> that an account name would be shadowed by. */
+const RESERVED_USERNAMES = new Set(["skills"]);
 
 /** Applies to self-service changes only; createStaffMember still accepts any non-empty password. */
 const MIN_PASSWORD_LENGTH = 8;
@@ -96,7 +98,7 @@ export async function createStaffMember(username: string, password: string) {
   if (error) return { data: null, error };
 
   const normalized = username.toLowerCase();
-  if (!USERNAME_PATTERN.test(normalized)) {
+  if (!USERNAME_PATTERN.test(normalized) || RESERVED_USERNAMES.has(normalized)) {
     return {
       data: null,
       error: await tr("errors.usernameFormat"),
@@ -174,7 +176,7 @@ export async function renameStaffMember(id: string, newUsername: string) {
   if (error) return { data: null, error };
 
   const normalized = newUsername.trim().toLowerCase();
-  if (!USERNAME_PATTERN.test(normalized)) {
+  if (!USERNAME_PATTERN.test(normalized) || RESERVED_USERNAMES.has(normalized)) {
     return {
       data: null,
       error: await tr("errors.usernameFormat"),

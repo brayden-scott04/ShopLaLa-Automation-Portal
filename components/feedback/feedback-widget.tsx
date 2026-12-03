@@ -114,18 +114,18 @@ export function FeedbackWidget() {
         <div
           role="dialog"
           aria-label={t("feedback.title")}
-          className="w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-lg"
+          className="w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-lg"
         >
           {sent ? (
-            <div className="flex flex-col items-center gap-2 py-4 text-center">
-              <CheckCircle2 className="size-8 text-emerald-600" />
-              <p className="text-sm font-medium">{t("feedback.thanks")}</p>
-              <p className="text-xs text-muted-foreground">{t("feedback.thanksDetail")}</p>
+            <div className="flex flex-col items-center gap-2 py-6 text-center">
+              <CheckCircle2 className="size-10 text-emerald-600" />
+              <p className="text-base font-medium">{t("feedback.thanks")}</p>
+              <p className="text-sm text-muted-foreground">{t("feedback.thanksDetail")}</p>
             </div>
           ) : (
             <>
               <div className="mb-3 flex items-start justify-between gap-2">
-                <p className="text-sm font-medium">{t("feedback.question")}</p>
+                <p className="text-base font-semibold">{t("feedback.question")}</p>
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
@@ -135,7 +135,7 @@ export function FeedbackWidget() {
                   <X className="size-4" />
                 </button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {FEEDBACK_CATEGORIES.map((c) => (
                   <button
                     key={c}
@@ -143,7 +143,7 @@ export function FeedbackWidget() {
                     onClick={() => setCategory(c)}
                     aria-pressed={category === c}
                     className={cn(
-                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
                       category === c
                         ? cn("border-transparent ring-2 ring-primary/40", CATEGORY_CLASS[c])
                         : "border-border text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -153,7 +153,7 @@ export function FeedbackWidget() {
                   </button>
                 ))}
               </div>
-              <label htmlFor="feedback-comment" className="mt-4 mb-1.5 block text-xs font-medium text-muted-foreground">
+              <label htmlFor="feedback-comment" className="mt-5 mb-2 block text-sm font-medium text-muted-foreground">
                 {t("feedback.comments")}
               </label>
               <Textarea
@@ -162,11 +162,11 @@ export function FeedbackWidget() {
                 onChange={(e) => setComment(e.target.value)}
                 maxLength={MAX_FEEDBACK_COMMENT}
                 placeholder={t("feedback.commentsPlaceholder")}
-                className="min-h-20 resize-y text-sm"
+                className="min-h-28 resize-y text-sm"
               />
-              {error && <p className="mt-2 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive">{error}</p>}
-              <div className="mt-3 flex justify-end">
-                <Button size="sm" onClick={send} disabled={!category || isPending}>
+              {error && <p className="mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+              <div className="mt-4 flex justify-end">
+                <Button onClick={send} disabled={!category || isPending}>
                   <Send />
                   {isPending ? t("feedback.sending") : t("feedback.send")}
                 </Button>

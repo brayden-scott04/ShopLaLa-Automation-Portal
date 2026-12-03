@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,6 +19,10 @@ import {
 import { cn } from "@/lib/utils";
 import { useLocale, useT } from "@/lib/i18n/client";
 import { createSkill, getStaffSkills, setStaffSkillLevel, type StaffSkillsView as View } from "@/lib/actions/skills";
+import { isNewSkill } from "@/lib/skills-analytics";
+import { SKILLS_POLL_MS, useVisiblePolling } from "@/lib/use-visible-polling";
+import { LevelBadge, NewBadge, skillHref, skillText } from "@/components/team/skill-bits";
+import { SkillProgress } from "@/components/team/skill-progress";
 import {
   SKILL_DESCRIPTION_MAX,
   SKILL_LEVEL_BADGE,
@@ -33,28 +38,11 @@ import {
 
 type LevelFilter = "all" | SkillLevel;
 
-/** The catalogue's optional Chinese text wins in 中文 mode; otherwise (or when blank) the English. */
-function skillText(skill: Skill, zh: boolean) {
-  return {
-    task: (zh && skill.task_zh) || skill.task,
-    description: (zh && skill.description_zh) || skill.description,
-  };
-}
-
 const inputClass =
   "w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const primaryBtn =
   "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
 const labelClass = "mb-1.5 block text-xs font-medium text-muted-foreground";
-
-function LevelBadge({ level }: { level: SkillLevel }) {
-  const t = useT();
-  return (
-    <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap", SKILL_LEVEL_BADGE[level])}>
-      {t(`skills.levels.${level}`)}
-    </span>
-  );
-}
 
 /** Saves on change; "—" marks the skill not applicable to this person. */
 function LevelPicker({
@@ -227,6 +215,17 @@ export function StaffSkillsView({ username }: { username: string }) {
     });
   }, [username]);
 
+  // Quiet refresh: picks up new catalogue skills, level changes made elsewhere and the history
+  // rows our own saves just wrote. Skipped while a save is in flight so it can't undo the
+  // optimistic level.
+  const savingRef = useRef(0);
+  const refresh = useCallback(async () => {
+    if (savingRef.current > 0) return;
+    const { data } = await getStaffSkills(username);
+    if (data && savingRef.current === 0) setView(data);
+  }, [username]);
+  useVisiblePolling(refresh, SKILLS_POLL_MS, !!view);
+
   const markets = useMemo(() => {
     const set = new Set<string>();
     for (const s of view?.skills ?? []) if (s.market) set.add(s.market);
@@ -267,7 +266,9 @@ export function StaffSkillsView({ username }: { username: string }) {
 
     apply(level ?? undefined);
     setSaving((s) => new Set(s).add(skillId));
+    savingRef.current++;
     const { error } = await setStaffSkillLevel(username, skillId, level);
+    savingRef.current--;
     setSaving((s) => {
       const next = new Set(s);
       next.delete(skillId);
@@ -278,6 +279,7 @@ export function StaffSkillsView({ username }: { username: string }) {
       setError(error);
     } else {
       setError(null);
+      refresh();
     }
   }
 
@@ -347,6 +349,8 @@ export function StaffSkillsView({ username }: { username: string }) {
               )}
             </div>
 
+            <SkillProgress username={username} history={view.history} levels={view.levels} skills={view.skills} />
+
             {groups.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">
                 {Object.keys(view.levels).length === 0 ? t("skills.noSkills") : t("skills.noMatches")}
@@ -369,9 +373,17 @@ export function StaffSkillsView({ username }: { username: string }) {
                           <li key={skill.id} className="flex items-center gap-4 px-4 py-2.5">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className={cn("text-sm font-medium", !level && "text-muted-foreground")}>
+                                <Link
+                                  href={skillHref(skill.id, username)}
+                                  title={t("skillsDashboard.openSkill", { skill: text.task })}
+                                  className={cn(
+                                    "text-sm font-medium underline-offset-4 hover:text-primary hover:underline",
+                                    !level && "text-muted-foreground",
+                                  )}
+                                >
                                   {text.task}
-                                </span>
+                                </Link>
+                                {isNewSkill(skill) && <NewBadge />}
                                 {skill.market && (
                                   <span className="rounded border border-border px-1.5 py-px text-[11px] text-muted-foreground">
                                     {skill.market}

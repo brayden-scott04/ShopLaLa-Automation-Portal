@@ -707,6 +707,23 @@ These back the **Skills** tab of `/team/<username>`. They replace the `# Skills`
   - Their levels are still listed in the seed, so they can be re-run by hand once those accounts exist.
 - **Who can edit:** everyone can view. Only **admins and leaders** (`canManageProfiles` in `lib/roles.ts`, which excludes moderators) can change levels or add catalogue skills.
   - Server actions are in `lib/actions/skills.ts`. Constants and types are in `lib/skills-constants.ts`.
+- **Skill history** (`staff_skill_history`, DDL `sql/staff_skill_history_migration.sql`, run by hand): an
+  `AFTER INSERT/UPDATE/DELETE` trigger on `staff_skills` logs every real level change (`old_level` → `new_level`,
+  null = not applicable, `changed_by` from `updated_by`). `setStaffSkillLevel` stamps `updated_by` before a delete so
+  the trigger sees who cleared it. The migration writes one `is_baseline` row per existing level, marking where
+  tracking started; baseline rows never count as improvements. Changes before the migration are not recoverable.
+  Until it is applied, every read treats the missing table as empty history (`historyOrEmpty()`).
+- **Skill dashboards.** Shared logic lives in `lib/skills-analytics.ts`: improvement = level rank goes up; coverage =
+  in charge + can do ÷ the skill team's *relevant* people (anyone holding any skill in that team); gaps = under 50%.
+  - The Skills tab has a **Progress** card (`components/team/skill-progress.tsx`), and each skill name links to its dashboard.
+  - **`/team/skills/<id>`** (`getSkillDetail`, `components/team/skill-detail-view.tsx`) is visible to everyone.
+    `?from=<username>` adds that person's level and history and the back link.
+  - **`/team/skills`** (`getSkillsOverview`, `components/team/skills-overview.tsx`) is **admins and leaders only**
+    (`canManageProfiles`): the server page redirects everyone else to `/team`, and the action re-checks. It is not in
+    `NAV_GROUPS`; the entry point is a button on `/team`. `skills` is a reserved username (`RESERVED_USERNAMES` in
+    `lib/actions/staff.ts`), since the static route would shadow `/team/skills`.
+  - All three views refetch every 30s while visible (`useVisiblePolling`, `lib/use-visible-polling.ts`). Skills added in
+    the last `NEW_SKILL_DAYS` (14) get a "New" badge.
 
 ### Supply Partners tables
 
@@ -720,6 +737,30 @@ The DDL and seed are in `sql/supply_partners_migration.sql`, which is run by han
   - Forwarder lane rows are stored as `<lane>.<field>` (e.g. `us.ref_price_ss`), and the UI shows one lane at a time.
   - `setPartnerField` rejects any key that is not in the registry.
 - Server actions are in `lib/actions/partners.ts`. Reads use the RLS client and writes use the service client, gated by `isAllowed(…, "supplyChain", "partners")`.
+
+### Sourcing (`sourcing_*`)
+
+Backs `/supply-chain/sourcing`, ported from the "采购寻源" HTML prototype (which kept everything in
+the browser). DDL: `sql/sourcing_migration.sql`, applied 2026-12-03. All four tables have RLS on with
+**no policies**; reads and writes use the service client in `lib/actions/sourcing.ts` after the page
+check (view = `isAllowed`, writes = `requireItemEdit("supplyChain", "sourcing")`).
+
+- **`sourcing_products`**: one product request. `stage` is `pending` ("To source") → `found`
+  ("Sourced") → `history`, and the edit dialog's "Move to" can send it back. The list's "Progress"
+  pill is **derived** (`progressOf()`), not stored. `refs` jsonb is `[{url, note}]`.
+- **`sourcing_suppliers`** (cascade) → **`sourcing_quotes`** (cascade). A quote's `sizes` jsonb is
+  `[{name, dimensions, packs: [{qty, price, costTerms, structure, inner, outer, perCarton, weight}]}]`,
+  always passed through `sanitizeSizes()` and saved whole by the size dialog (`saveQuoteSizes`).
+  Supplier `name` is the tab label and follows `company` when that is set.
+- **`sourcing_files`**: base64 files keyed to a product (`reference_image` | `workbook` | `quote_image`),
+  uploaded through `POST /api/sourcing/files` (server action bodies cap at 1 MB; 4 MB limit) and
+  served by `GET /api/sourcing/files/<id>` (images inline except SVG, `?download=1` for attachments).
+  An upload replaces and deletes the slot's previous file.
+- **Complete sourcing** re-runs `completionIssues()` (`lib/sourcing-constants.ts`) on the server: one
+  supplier with finder + company and one quote with photo, a size, a priced pack and MOQ.
+- **Finder lock**: "Save supplier" sets `finder_locked`; `updateSupplierField` then refuses `finder`.
+- **History is read-only**: every supplier/quote/file write refuses an archived request.
+- Supply Chain isn't i18n-converted, so the page's English text is inline.
 
 ### Price List (`sku_price_ranges`)
 

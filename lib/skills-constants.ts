@@ -39,4 +39,27 @@ export interface Skill {
   task_zh?: string | null;
   description_zh?: string | null;
   position: number;
+  created_at?: string;
+}
+
+/** One staff_skills row: a person's current level on one skill. */
+export interface SkillAssignment {
+  username: string;
+  skill_id: string;
+  level: SkillLevel;
+}
+
+/**
+ * One staff_skill_history row (sql/staff_skill_history_migration.sql), written by a trigger on
+ * every level change. null level = not applicable. Baseline rows mark where tracking started.
+ */
+export interface SkillHistoryRow {
+  id: string;
+  username: string;
+  skill_id: string;
+  old_level: SkillLevel | null;
+  new_level: SkillLevel | null;
+  is_baseline: boolean;
+  changed_at: string;
+  changed_by: string | null;
 }

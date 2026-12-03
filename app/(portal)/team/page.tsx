@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Pencil, Users } from "lucide-react";
+import { ChartColumnBig, Pencil, Users } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getCurrentUser, getStaffDirectory, updateJobRole } from "@/lib/actions/staff";
-import type { Role } from "@/lib/roles";
+import { canManageProfiles, type Role } from "@/lib/roles";
 import { useT } from "@/lib/i18n/client";
 
 type DirectoryEntry = {
@@ -98,12 +98,14 @@ export default function TeamPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [canSeeOverview, setCanSeeOverview] = useState(false);
 
   useEffect(() => {
     Promise.all([getStaffDirectory(), getCurrentUser()]).then(([{ data, error }, user]) => {
       if (error) setError(error);
       else setStaff((data as DirectoryEntry[]) ?? []);
       setIsAdmin(user?.role === "admin");
+      setCanSeeOverview(!!user && canManageProfiles(user.role));
       setIsLoading(false);
     });
   }, []);
@@ -117,6 +119,18 @@ export default function TeamPage() {
       />
 
       <div className="p-6 md:p-8">
+        {canSeeOverview && (
+          <div className="mb-4 flex justify-end">
+            <Link
+              href="/team/skills"
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              <ChartColumnBig className="size-4" />
+              {t("skillsDashboard.overviewButton")}
+            </Link>
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             {error}

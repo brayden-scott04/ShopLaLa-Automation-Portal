@@ -49,7 +49,7 @@ export const MARKETPLACES = {
   // --- Europe ---------------------------------------------------------------
   // NL, BE, IE, SE, PL and the Middle East marketplaces (AE, SA) were removed on 2026-11-27:
   // we don't sell there. Re-add them from Amazon's marketplace id list if that changes.
-  GB: { id: "A1F83G8C2ARO7P", currency: "GBP", region: "EU", live: false, label: "United Kingdom" },
+  GB: { id: "A1F83G8C2ARO7P", currency: "GBP", region: "EU", live: true,  label: "United Kingdom" },
   DE: { id: "A1PA6795UKMFR9", currency: "EUR", region: "EU", live: false, label: "Germany" },
   FR: { id: "A13V1IB3VIYZZH", currency: "EUR", region: "EU", live: false, label: "France" },
   IT: { id: "APJ6JRA9NG5V4",  currency: "EUR", region: "EU", live: false, label: "Italy" },
