@@ -50,10 +50,10 @@ export const MARKETPLACES = {
   // NL, BE, IE, SE, PL and the Middle East marketplaces (AE, SA) were removed on 2026-11-27:
   // we don't sell there. Re-add them from Amazon's marketplace id list if that changes.
   GB: { id: "A1F83G8C2ARO7P", currency: "GBP", region: "EU", live: true,  label: "United Kingdom" },
-  DE: { id: "A1PA6795UKMFR9", currency: "EUR", region: "EU", live: false, label: "Germany" },
-  FR: { id: "A13V1IB3VIYZZH", currency: "EUR", region: "EU", live: false, label: "France" },
-  IT: { id: "APJ6JRA9NG5V4",  currency: "EUR", region: "EU", live: false, label: "Italy" },
-  ES: { id: "A1RKKUPIHCS9HS", currency: "EUR", region: "EU", live: false, label: "Spain" },
+  DE: { id: "A1PA6795UKMFR9", currency: "EUR", region: "EU", live: true,  label: "Germany" },
+  FR: { id: "A13V1IB3VIYZZH", currency: "EUR", region: "EU", live: true,  label: "France" },
+  IT: { id: "APJ6JRA9NG5V4",  currency: "EUR", region: "EU", live: true,  label: "Italy" },
+  ES: { id: "A1RKKUPIHCS9HS", currency: "EUR", region: "EU", live: true,  label: "Spain" },
 
   // --- Far East ------------------------------------------------------------
   AU: { id: "A39IBJ37TRP1C6", currency: "AUD", region: "FE", live: true,  label: "Australia" },
