@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { ThreadItem } from "@/lib/actions/mail";
+import { ImageIcon } from "lucide-react";
+import type { MailImage, ThreadItem } from "@/lib/actions/mail";
 
 interface ThreadViewProps {
   items: ThreadItem[];
@@ -73,12 +74,12 @@ function recipientsLine(item: ThreadItem): string {
   return names.length ? `to ${names.join(", ")}` : "";
 }
 
-function MessageBody({ text }: { text: string }) {
+function MessageBody({ text, hasImages }: { text: string; hasImages: boolean }) {
   const [showQuoted, setShowQuoted] = useState(false);
   const { body, quoted } = splitQuoted(text);
   return (
     <div className="text-sm whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-      {body || "(no content)"}
+      {body || (hasImages ? null : "(no content)")}
       {quoted && (
         <div className="mt-2">
           <button
@@ -93,6 +94,47 @@ function MessageBody({ text }: { text: string }) {
           {showQuoted && <div className="mt-2 text-muted-foreground">{quoted}</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** One picture: a thumbnail that opens full size, or a download tile if the browser can't show it (e.g. HEIC). */
+function ImageThumb({ image }: { image: MailImage }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <a
+        href={`${image.url}&download=1`}
+        title={image.filename}
+        className="flex h-32 w-40 flex-col items-center justify-center gap-1 rounded-md border border-border bg-muted/40 p-2 text-center text-xs text-muted-foreground hover:bg-muted"
+      >
+        <ImageIcon className="size-6" />
+        <span className="w-full truncate">{image.filename}</span>
+        <span className="text-primary">Download</span>
+      </a>
+    );
+  }
+  return (
+    <a href={image.url} target="_blank" rel="noopener noreferrer" title={image.filename} className="block">
+      {/* eslint-disable-next-line @next/next/no-img-element -- streamed from IMAP via our own route, not optimisable */}
+      <img
+        src={image.url}
+        alt={image.filename}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="h-32 w-auto max-w-60 rounded-md border border-border bg-muted/40 object-cover hover:opacity-90"
+      />
+    </a>
+  );
+}
+
+function MessageImages({ images }: { images: MailImage[] }) {
+  if (images.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {images.map((image) => (
+        <ImageThumb key={image.url} image={image} />
+      ))}
     </div>
   );
 }
@@ -164,13 +206,17 @@ export function ThreadView({ items, anchorUid }: ThreadViewProps) {
                   <span className="shrink-0 text-xs text-muted-foreground">{formatThreadDate(item.date)}</span>
                 </span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {open ? recipientsLine(item) : item.text.replace(/\s+/g, " ").slice(0, 200) || "(no content)"}
+                  {open
+                    ? recipientsLine(item)
+                    : item.text.replace(/\s+/g, " ").slice(0, 200) ||
+                      (item.images?.length ? `${item.images.length} image${item.images.length > 1 ? "s" : ""}` : "(no content)")}
                 </span>
               </span>
             </button>
             {open && (
               <div className="pb-5 pl-[3.25rem] pr-1">
-                <MessageBody text={item.text} />
+                <MessageBody text={item.text} hasImages={(item.images?.length ?? 0) > 0} />
+                <MessageImages images={item.images ?? []} />
               </div>
             )}
           </div>

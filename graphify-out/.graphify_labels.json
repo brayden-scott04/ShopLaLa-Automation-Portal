@@ -91,8 +91,8 @@
   "89": "session.ts",
   "90": "canManageProfiles",
   "91": "listing-table.tsx",
+  "92": "package.json",
+  "93": "staff-drilldown.tsx",
   "94": "ai-chat.ts",
-  "95": "use-persisted-state.ts",
-  "96": "page.tsx",
-  "97": "pricing-update.ts"
+  "95": "use-persisted-state.ts"
 }

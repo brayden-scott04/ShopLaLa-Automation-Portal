@@ -7,7 +7,8 @@ import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { emailHtmlToText, sanitizeEmailHtml, textToEmailHtml } from "@/lib/mail-html";
 import { getSession } from "@/lib/session";
-import { requireItemEdit } from "@/lib/permissions";
+import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
+import { isAllowed } from "@/lib/roles";
 import { autoBlockSender, loadBlockMap, recordBlockedHits, unblockAddresses } from "@/lib/mail-blocklist";
 import { OWN_MAILBOXES, RELAY_SENDER_RE } from "@/lib/mail-blocklist-constants";
 
@@ -117,6 +118,16 @@ export interface MailDetail {
   messageId: string | null;
   inReplyTo: string | null;
   references: string[];
+  /** Pictures in the message (attached or inline), served by GET /api/mail/image. */
+  images: MailImage[];
+}
+
+export interface MailImage {
+  url: string;
+  filename: string;
+  contentType: string;
+  /** Encoded size from BODYSTRUCTURE (roughly 4/3 of the file), when the server reports it. */
+  size: number | null;
 }
 
 export type MailComposeMode = "reply" | "replyAll" | "forward";
@@ -228,7 +239,7 @@ function mailClientFor(accountId: MailAccountId): ImapFlow | null {
 // switch and INBOX/Sent work can run in parallel. Kept on globalThis so dev hot-reloads
 // don't strand old connections; imapflow's mailbox locks serialize concurrent
 // users of one connection.
-type MailRole = "inbox" | "sent" | "trash";
+export type MailRole = "inbox" | "sent" | "trash";
 type PoolKey = `${MailAccountId}:${MailRole}`;
 
 const poolSymbol = Symbol.for("portal.mailClientPool");
@@ -295,6 +306,15 @@ interface LoadedMessage {
   inReplyTo: string | null;
   references: string[];
   text: string;
+  images: ImagePart[];
+}
+
+/** An image body part, located from BODYSTRUCTURE; its bytes are only downloaded when viewed. */
+interface ImagePart {
+  part: string;
+  filename: string;
+  contentType: string;
+  size: number | null;
 }
 
 const CRLF = Buffer.from("\r\n");
@@ -318,6 +338,72 @@ function findTextPart(root: MessageStructureObject): MessageStructureObject | nu
   );
 }
 
+const IMAGE_EXT_TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+  heic: "image/heic",
+  heif: "image/heif",
+  bmp: "image/bmp",
+};
+// Encoded size (BODYSTRUCTURE). Below this an "image" is a tracking pixel, spacer or
+// newsletter icon (one promo here carried ~60 of them at ~1.5 KB), not a picture anyone sent.
+const MIN_IMAGE_BYTES = 4096;
+
+function partFilename(node: MessageStructureObject): string {
+  return node.dispositionParameters?.filename || node.parameters?.name || "";
+}
+
+/**
+ * The image type to serve a part as, or null if it isn't a picture we display. Phones often
+ * attach photos as application/octet-stream, so those count when the file name says image.
+ * SVG is excluded: it can carry script, and we serve these from our own origin.
+ */
+function imageTypeOf(node: MessageStructureObject): string | null {
+  const type = node.type.toLowerCase();
+  if (type.includes("svg")) return null;
+  if (type.startsWith("image/")) return type;
+  if (type === "application/octet-stream") {
+    const ext = partFilename(node).split(".").pop()?.toLowerCase() ?? "";
+    return IMAGE_EXT_TYPES[ext] ?? null;
+  }
+  return null;
+}
+
+/** Every picture in a message, attached or inline, in MIME order. */
+function findImageParts(root: MessageStructureObject): ImagePart[] {
+  const out: ImagePart[] = [];
+  const walk = (node: MessageStructureObject) => {
+    if (node.childNodes?.length) {
+      node.childNodes.forEach(walk);
+      return;
+    }
+    const contentType = imageTypeOf(node);
+    if (!contentType) return;
+    if (node.size != null && node.size < MIN_IMAGE_BYTES) return;
+    // A message that is nothing but an image has no part number on its root; IMAP calls it 1.
+    const part = node.part ?? "1";
+    out.push({
+      part,
+      filename: partFilename(node) || `image-${part}.${contentType.split("/")[1] ?? "img"}`,
+      contentType,
+      size: node.size ?? null,
+    });
+  };
+  walk(root);
+  return out;
+}
+
+/**
+ * Finds the image part `part` in a message's BODYSTRUCTURE — the image route only
+ * ever serves parts that are pictures, never HTML or other content.
+ */
+function imagePartAt(root: MessageStructureObject, part: string): ImagePart | null {
+  return findImageParts(root).find((p) => p.part === part) ?? null;
+}
+
 /**
  * Loads messages by UID from the currently locked mailbox WITHOUT downloading
  * attachments: one batched fetch for headers + BODYSTRUCTURE, then only each
@@ -330,7 +416,13 @@ async function fetchMessages(client: ImapFlow, uids: number[]): Promise<Map<numb
   const out = new Map<number, LoadedMessage>();
   if (uids.length === 0) return out;
 
-  const metas: { uid: number; headers: Buffer; part: string | null; wholeSource: boolean }[] = [];
+  const metas: {
+    uid: number;
+    headers: Buffer;
+    part: string | null;
+    wholeSource: boolean;
+    images: ImagePart[];
+  }[] = [];
   for await (const msg of client.fetch(
     uids.join(","),
     { uid: true, headers: true, bodyStructure: true },
@@ -343,6 +435,7 @@ async function fetchMessages(client: ImapFlow, uids: number[]): Promise<Map<numb
       headers: msg.headers ?? Buffer.alloc(0),
       part: root && !singlePart ? (findTextPart(root)?.part ?? null) : null,
       wholeSource: singlePart && root.type.startsWith("text/"),
+      images: root ? findImageParts(root) : [],
     });
   }
 
@@ -412,6 +505,7 @@ async function fetchMessages(client: ImapFlow, uids: number[]): Promise<Map<numb
       inReplyTo: head.inReplyTo ?? null,
       references: referencesOf(head),
       text,
+      images: m.images,
     });
   }
 
@@ -465,7 +559,7 @@ function replyTargetOf(msg: LoadedMessage): MailAddress | null {
   return msg.replyTo ?? msg.from;
 }
 
-function toMailDetail(uid: number, msg: LoadedMessage): MailDetail {
+function toMailDetail(uid: number, msg: LoadedMessage, accountId: MailAccountId, role: MailRole): MailDetail {
   return {
     uid,
     from: msg.from?.name || msg.from?.address || "Unknown",
@@ -479,6 +573,13 @@ function toMailDetail(uid: number, msg: LoadedMessage): MailDetail {
     messageId: msg.messageId,
     inReplyTo: msg.inReplyTo,
     references: msg.references,
+    // `?? []`: entries cached before images were tracked (dev hot reload) have none.
+    images: (msg.images ?? []).map((img) => ({
+      url: `/api/mail/image?${new URLSearchParams({ account: accountId, folder: role, uid: String(uid), part: img.part })}`,
+      filename: img.filename,
+      contentType: img.contentType,
+      size: img.size,
+    })),
   };
 }
 
@@ -857,7 +958,7 @@ async function getMailMessageImpl(accountId: MailAccountId, uid: number, folder:
       }
       if (!message) return { data: null, error: "Message not found" };
 
-      return { data: toMailDetail(uid, message), error: null };
+      return { data: toMailDetail(uid, message, accountId, folder), error: null };
     });
   } catch (err) {
     return {
@@ -873,6 +974,58 @@ export async function getTitanEmail(uid: number, folder: MailFolder = "inbox") {
 
 export async function getYahooEmail(uid: number, folder: MailFolder = "inbox") {
   return getMailMessageImpl("yahoo", uid, folder);
+}
+
+// Larger than any phone photo; stops one request pulling a huge attachment into memory.
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Downloads one picture from a message for GET /api/mail/image. Needs view access to
+ * Company Inbox, and only serves parts BODYSTRUCTURE says are images (see imagePartAt),
+ * so a crafted part number can't make us serve a message's HTML from our origin.
+ */
+export async function getMailImage(
+  accountId: MailAccountId,
+  role: MailRole,
+  uid: number,
+  part: string
+): Promise<{ data: { bytes: Buffer; contentType: string; filename: string } | null; error: string | null }> {
+  const session = await getSession();
+  if (!session) return { data: null, error: "Unauthorized" };
+  const { role: staffRole, permissions } = await getMyPermissions();
+  if (!isAllowed(staffRole, permissions, "others", "company-inbox")) return { data: null, error: "Forbidden" };
+
+  if (!(accountId in MAIL_ACCOUNTS) || !["inbox", "sent", "trash"].includes(role)) {
+    return { data: null, error: "Not found" };
+  }
+  if (!Number.isInteger(uid) || uid <= 0 || !/^\d+(\.\d+)*$/.test(part)) return { data: null, error: "Not found" };
+  if (!mailAuthFor(accountId)) return { data: null, error: `${MAIL_ACCOUNTS[accountId].name} email is not configured` };
+
+  try {
+    return await withMailClient(accountId, role, async (client) => {
+      const path =
+        role === "sent" ? await findSentMailbox(client, accountId) : await folderPath(client, accountId, role);
+      if (!path) return { data: null, error: "Not found" };
+      const lock = await client.getMailboxLock(path);
+      try {
+        const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+        const image = msg && msg.bodyStructure ? imagePartAt(msg.bodyStructure, part) : null;
+        if (!image) return { data: null, error: "Not found" };
+
+        const { content } = await client.download(String(uid), part, { uid: true, maxBytes: MAX_IMAGE_BYTES });
+        const chunks: Buffer[] = [];
+        for await (const chunk of content) chunks.push(chunk as Buffer);
+        return {
+          data: { bytes: Buffer.concat(chunks), contentType: image.contentType, filename: image.filename },
+          error: null,
+        };
+      } finally {
+        lock.release();
+      }
+    });
+  } catch (err) {
+    return { data: null, error: connectionErrorMessage(err, accountId) };
+  }
 }
 
 /**
@@ -1000,7 +1153,7 @@ async function getMailThreadImpl(accountId: MailAccountId, uid: number): Promise
       if (!node || !loaded) continue;
 
       items.push({
-        ...toMailDetail(node.uid, loaded),
+        ...toMailDetail(node.uid, loaded, accountId, node.folder),
         folder: node.folder,
         outgoing: node.folder === "sent",
         isAnchor: key === anchorKey,
