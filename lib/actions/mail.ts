@@ -8,6 +8,8 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { emailHtmlToText, sanitizeEmailHtml, textToEmailHtml } from "@/lib/mail-html";
 import { getSession } from "@/lib/session";
 import { requireItemEdit } from "@/lib/permissions";
+import { autoBlockSender, loadBlockMap, recordBlockedHits, unblockAddresses } from "@/lib/mail-blocklist";
+import { OWN_MAILBOXES, RELAY_SENDER_RE } from "@/lib/mail-blocklist-constants";
 
 const TITAN_HOST = "imap.secureserver.net";
 const TITAN_PORT = 993;
@@ -636,18 +638,49 @@ async function requireInboxAccess(): Promise<string | null> {
   return requireItemEdit("others", "company-inbox");
 }
 
+/** Lowercased From + Reply-To addresses of an envelope: what the blocklist is matched against. */
+function envelopeSenders(msg: FetchMessageObject): string[] {
+  const out = new Set<string>();
+  for (const a of [...(msg.envelope?.from ?? []), ...(msg.envelope?.replyTo ?? [])]) {
+    if (a.address) out.add(a.address.toLowerCase());
+  }
+  return [...out];
+}
+
+/**
+ * The address a delete adds to the blocklist: whoever a reply would go to (Reply-To, the
+ * Shopify form's customer, else From). Null when that is one of our own mailboxes or a
+ * shared relay like mailer@shopify.com, which would block every customer behind it.
+ */
+function blockTargetOf(accountId: MailAccountId, msg: LoadedMessage | undefined, head: FetchMessageObject): string | null {
+  const replyTo = head.envelope?.replyTo?.[0]?.address;
+  const from = head.envelope?.from?.[0]?.address;
+  const raw = (msg ? replyTargetOf(msg)?.address : null) ?? replyTo ?? from;
+  if (!raw) return null;
+  const address = raw.toLowerCase();
+  const own = [...OWN_MAILBOXES, mailAuthFor(accountId)?.user.toLowerCase()];
+  if (own.includes(address) || RELAY_SENDER_RE.test(address)) return null;
+  return address;
+}
+
 async function listMailEmailsImpl(
   accountId: MailAccountId,
   folder: MailFolder
 ): Promise<{
   data: MailListItem[] | null;
   error: string | null;
+  /** How many new emails from blocked senders this load moved to Trash. */
+  autoTrashed?: number;
 }> {
   const session = await getSession();
   if (!session) return { data: null, error: "Unauthorized" };
 
   const config = MAIL_ACCOUNTS[accountId];
   if (!mailAuthFor(accountId)) return { data: null, error: `${config.name} email is not configured` };
+
+  // Blocked senders (lib/mail-blocklist.ts), fetched alongside the IMAP work. Empty on any
+  // failure, so a database problem never hides or moves mail.
+  const blockMapPromise = folder === "inbox" ? loadBlockMap().catch(() => new Map<string, Date>()) : null;
 
   if (folder === "inbox") {
     // A (re)loaded list means "show me what's new" — drop the cached INBOX scan.
@@ -658,10 +691,16 @@ async function listMailEmailsImpl(
   }
 
   try {
+    const blockMap = blockMapPromise ? await blockMapPromise : new Map<string, Date>();
     return await withMailClient(accountId, folder, async (client) => {
-      const items: MailListItem[] = [];
+      let items: MailListItem[] = [];
       const path = await folderPath(client, accountId, folder);
       if (!path) return { data: null, error: `No Trash folder found in the ${config.name} mailbox` };
+      // Only needed when there is something to sweep; findTrashMailbox caches the path.
+      const trashPath = blockMap.size > 0 ? await findTrashMailbox(client, accountId).catch(() => null) : null;
+      // Blocked mail found in this load: UID → the blocklist address it matched.
+      const blocked = new Map<number, string>();
+      let autoTrashed = 0;
       const lock = await client.getMailboxLock(path);
       try {
         const total = client.mailbox && typeof client.mailbox !== "boolean" ? client.mailbox.exists : 0;
@@ -671,7 +710,17 @@ async function listMailEmailsImpl(
           for await (const msg of client.fetch(`${start}:${total}`, {
             envelope: true,
             flags: true,
+            internalDate: true,
           })) {
+            if (trashPath) {
+              // Arrival time, not the sender's Date header, so a back-dated email can't slip by.
+              const arrived = msg.internalDate ? new Date(msg.internalDate).getTime() : 0;
+              const hit = envelopeSenders(msg).find((a) => {
+                const since = blockMap.get(a);
+                return since !== undefined && arrived > since.getTime();
+              });
+              if (hit) blocked.set(msg.uid, hit);
+            }
             const from = msg.envelope?.from?.[0];
             items.push({
               uid: msg.uid,
@@ -690,11 +739,33 @@ async function listMailEmailsImpl(
           // don't reliably honor it. Sort explicitly by date, newest first.
           items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         }
+
+        // New mail from a blocked sender goes straight to Trash. If the move fails the
+        // emails simply stay listed; the next load tries again.
+        if (trashPath && blocked.size > 0) {
+          try {
+            const moved = await client.messageMove([...blocked.keys()].join(","), trashPath, { uid: true });
+            if (moved) {
+              items = items.filter((m) => !blocked.has(m.uid));
+              autoTrashed = blocked.size;
+            }
+          } catch {
+            // Leave them in the inbox.
+          }
+        }
       } finally {
         lock.release();
       }
 
-      return { data: items, error: null };
+      if (autoTrashed > 0) {
+        scanCache.delete(`${accountId}:inbox`);
+        for (const uid of blocked.keys()) messageCache.delete(`${accountId}:inbox:${uid}`);
+        const hits = new Map<string, number>();
+        for (const address of blocked.values()) hits.set(address, (hits.get(address) ?? 0) + 1);
+        await recordBlockedHits(hits).catch(() => {});
+      }
+
+      return { data: items, error: null, autoTrashed };
     });
   } catch (err) {
     return { data: null, error: connectionErrorMessage(err, accountId) };
@@ -1176,11 +1247,20 @@ export async function sendYahooEmail(input: SendMailInput) {
  * if neither works (Undo is then hidden, but the Trash view can still restore).
  */
 async function trashMailImpl(accountId: MailAccountId, uid: number): Promise<{
-  data: { trashUid: number | null } | null;
+  data: {
+    trashUid: number | null;
+    /**
+     * The sender this delete put on the blocklist (lib/mail-blocklist.ts). `added` is false
+     * when they were already on it. Null when nothing was blocked: our own address, a relay
+     * like Shopify with no customer address, or the blocklist write failed.
+     */
+    blocked: { address: string; added: boolean } | null;
+  } | null;
   error: string | null;
 }> {
   const denied = await requireInboxAccess();
   if (denied) return { data: null, error: denied };
+  const actor = (await getSession())?.username ?? "";
 
   const config = MAIL_ACCOUNTS[accountId];
   if (!mailAuthFor(accountId)) return { data: null, error: `${config.name} email is not configured` };
@@ -1194,9 +1274,18 @@ async function trashMailImpl(accountId: MailAccountId, uid: number): Promise<{
       const lock = await client.getMailboxLock("INBOX");
       try {
         const head = await client.fetchOne(String(uid), { envelope: true }, { uid: true });
-        if (!head) return { moved: false as const, messageId: null, trashPath };
+        if (!head) return { moved: false as const, messageId: null, trashPath, blockTarget: null, subject: "" };
+        // Worked out before the move, while the opened email's body (and so a Shopify
+        // customer's address) is still in the inbox cache.
+        const blockTarget = blockTargetOf(accountId, messageCache.get(`${accountId}:inbox:${uid}`), head);
         const moved = await client.messageMove(String(uid), trashPath, { uid: true });
-        return { moved, messageId: head.envelope?.messageId ?? null, trashPath };
+        return {
+          moved,
+          messageId: head.envelope?.messageId ?? null,
+          trashPath,
+          blockTarget,
+          subject: head.envelope?.subject ?? "",
+        };
       } finally {
         lock.release();
       }
@@ -1208,6 +1297,19 @@ async function trashMailImpl(accountId: MailAccountId, uid: number): Promise<{
 
     scanCache.delete(`${accountId}:inbox`);
     messageCache.delete(`${accountId}:inbox:${uid}`);
+
+    // Deleting an email blocks its sender: their future mail goes straight to Trash.
+    // Best-effort: the delete itself already happened.
+    let blocked: { address: string; added: boolean } | null = null;
+    if (result.blockTarget) {
+      const res = await autoBlockSender({
+        address: result.blockTarget,
+        account: accountId,
+        subject: result.subject,
+        actor,
+      }).catch(() => ({ added: false, error: "failed" }));
+      if (!res.error) blocked = { address: result.blockTarget, added: res.added };
+    }
 
     let trashUid = result.moved.uidMap?.get(uid) ?? null;
     if (trashUid === null && result.messageId) {
@@ -1222,7 +1324,7 @@ async function trashMailImpl(accountId: MailAccountId, uid: number): Promise<{
         }
       }).catch(() => null);
     }
-    return { data: { trashUid }, error: null };
+    return { data: { trashUid, blocked }, error: null };
   } catch (err) {
     return { data: null, error: connectionErrorMessage(err, accountId) };
   }
@@ -1289,9 +1391,14 @@ export async function trashYahooEmail(uid: number) {
   return trashMailImpl("yahoo", uid);
 }
 
-/** Moves a message from Trash back to INBOX: the Trash view's Restore and the post-trash Undo. */
-async function restoreMailImpl(accountId: MailAccountId, trashUid: number): Promise<{
-  data: { ok: true } | null;
+/**
+ * Moves a message from Trash back to INBOX: the Trash view's Restore and the post-trash Undo.
+ * With `unblock`, its sender (From, Reply-To and the Shopify form's customer) also comes off
+ * the blocklist; otherwise the next inbox load would move a blocked sender's email straight
+ * back to Trash. Undo passes false when the delete didn't add the entry itself.
+ */
+async function restoreMailImpl(accountId: MailAccountId, trashUid: number, unblock: boolean): Promise<{
+  data: { ok: true; unblocked: string[] } | null;
   error: string | null;
 }> {
   const denied = await requireInboxAccess();
@@ -1301,35 +1408,42 @@ async function restoreMailImpl(accountId: MailAccountId, trashUid: number): Prom
   if (!mailAuthFor(accountId)) return { data: null, error: `${config.name} email is not configured` };
 
   try {
-    const moved = await withMailClient(accountId, "trash", async (client) => {
+    const result = await withMailClient(accountId, "trash", async (client) => {
       const trashPath = await findTrashMailbox(client, accountId);
       if (!trashPath) return null;
       const lock = await client.getMailboxLock(trashPath);
       try {
-        return await client.messageMove(String(trashUid), "INBOX", { uid: true });
+        const head = unblock ? await client.fetchOne(String(trashUid), { envelope: true }, { uid: true }) : null;
+        const senders = head ? envelopeSenders(head) : [];
+        const cached = messageCache.get(`${accountId}:trash:${trashUid}`);
+        const customer = cached ? replyTargetOf(cached)?.address : null;
+        if (customer) senders.push(customer.toLowerCase());
+        const moved = await client.messageMove(String(trashUid), "INBOX", { uid: true });
+        return { moved, senders };
       } finally {
         lock.release();
       }
     });
-    if (moved === null) return { data: null, error: `No Trash folder found in the ${config.name} mailbox` };
-    if (moved === false) {
+    if (result === null) return { data: null, error: `No Trash folder found in the ${config.name} mailbox` };
+    if (result.moved === false) {
       return { data: null, error: "Message not found in Trash (it may have been emptied or already restored)" };
     }
 
     scanCache.delete(`${accountId}:inbox`);
     messageCache.delete(`${accountId}:trash:${trashUid}`);
-    return { data: { ok: true }, error: null };
+    const unblocked = result.senders.length > 0 ? await unblockAddresses(result.senders).catch(() => []) : [];
+    return { data: { ok: true, unblocked }, error: null };
   } catch (err) {
     return { data: null, error: connectionErrorMessage(err, accountId) };
   }
 }
 
-export async function restoreTitanEmail(trashUid: number) {
-  return restoreMailImpl("titan", trashUid);
+export async function restoreTitanEmail(trashUid: number, unblock = true) {
+  return restoreMailImpl("titan", trashUid, unblock);
 }
 
-export async function restoreYahooEmail(trashUid: number) {
-  return restoreMailImpl("yahoo", trashUid);
+export async function restoreYahooEmail(trashUid: number, unblock = true) {
+  return restoreMailImpl("yahoo", trashUid, unblock);
 }
 
 export interface MailAccountOption {

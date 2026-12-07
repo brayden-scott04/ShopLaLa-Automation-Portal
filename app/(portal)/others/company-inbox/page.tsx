@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArchiveRestore,
+  Ban,
   CheckCheck,
   CircleCheck,
   Forward,
@@ -50,6 +51,7 @@ import {
 import { useCanEdit } from "@/components/item-access";
 import { ThreadView } from "./thread-view";
 import { InlineReply, type InlineReplyHandle, type ReplyDraft } from "./inline-reply";
+import { BlockedSendersDialog } from "./blocked-senders-dialog";
 
 const MAIL_ACTIONS: Record<
   MailAccountId,
@@ -102,8 +104,11 @@ const threadKey = (account: MailAccountId, folder: MailFolder, uid: number) =>
 interface Notice {
   text: string;
   error: boolean;
-  /** Set after a successful trash: the message's UID in Trash, for Undo. */
-  undo?: { account: MailAccountId; trashUid: number };
+  /**
+   * Set after a successful trash: the message's UID in Trash, for Undo. `unblock` is true
+   * when that delete added the sender to the blocklist, so Undo takes them off again.
+   */
+  undo?: { account: MailAccountId; trashUid: number; unblock: boolean };
 }
 
 function formatDate(iso: string): string {
@@ -141,6 +146,7 @@ export default function CompanyInboxPage() {
 
   const [isMoving, setIsMoving] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [blockedOpen, setBlockedOpen] = useState(false);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // In-memory caches so switching accounts/folders or re-opening an email is
@@ -182,13 +188,21 @@ export default function CompanyInboxPage() {
     setIsRefreshing(true);
     setListError(null);
 
-    MAIL_ACTIONS[account].list(folder).then(({ data, error }) => {
+    MAIL_ACTIONS[account].list(folder).then(({ data, error, autoTrashed }) => {
+      // New mail from blocked senders was moved to Trash on the server, so that list is stale.
+      if (autoTrashed) listCache.current.delete(viewKey(account, "trash"));
       if (currentView.current !== key) return;
       setIsLoading(false);
       setIsRefreshing(false);
       if (error) {
         if (!cached) setListError(error);
         return;
+      }
+      if (autoTrashed) {
+        showNotice({
+          text: `${autoTrashed} new ${autoTrashed === 1 ? "email" : "emails"} from blocked senders moved to Trash.`,
+          error: false,
+        });
       }
       const items = data ?? [];
       // Keep the replied badges we already know about until the fresh scan lands.
@@ -346,27 +360,46 @@ export default function CompanyInboxPage() {
       removeFromView(account, "inbox", uid);
       // The Trash list is now out of date; it reloads when next opened.
       listCache.current.delete(viewKey(account, "trash"));
+      const { blocked } = data;
       showNotice({
-        text: "Moved to Trash.",
+        text: !blocked
+          ? "Moved to Trash."
+          : blocked.added
+            ? `Moved to Trash. ${blocked.address} is now blocked: their new emails will go straight to Trash.`
+            : `Moved to Trash. ${blocked.address} was already blocked.`,
         error: false,
-        undo: data.trashUid !== null ? { account, trashUid: data.trashUid } : undefined,
+        undo:
+          data.trashUid !== null
+            ? { account, trashUid: data.trashUid, unblock: blocked?.added ?? false }
+            : undefined,
       });
     });
   }
 
-  /** Moves a Trash message back to the inbox, from the Trash view's Restore button or Undo. */
-  function handleRestore(account: MailAccountId, trashUid: number) {
+  /**
+   * Moves a Trash message back to the inbox, from the Trash view's Restore button or Undo.
+   * Restoring also unblocks the sender (unless `unblock` is false), or their next email
+   * would be moved straight back to Trash.
+   */
+  function handleRestore(account: MailAccountId, trashUid: number, unblock = true) {
     setIsMoving(true);
     setNotice(null);
 
-    MAIL_ACTIONS[account].restore(trashUid).then(({ error }) => {
+    MAIL_ACTIONS[account].restore(trashUid, unblock).then(({ data, error }) => {
       setIsMoving(false);
       if (error) {
         showNotice({ text: error, error: true });
         return;
       }
       removeFromView(account, "trash", trashUid);
-      showNotice({ text: "Restored to Inbox.", error: false });
+      const unblocked = data?.unblocked ?? [];
+      showNotice({
+        text:
+          unblocked.length > 0
+            ? `Restored to Inbox. ${unblocked.join(", ")} ${unblocked.length === 1 ? "is" : "are"} no longer blocked.`
+            : "Restored to Inbox.",
+        error: false,
+      });
       // Restored mail gets a new inbox UID, so refetch rather than patching the cache.
       listCache.current.delete(viewKey(account, "inbox"));
       if (currentView.current === viewKey(account, "inbox")) loadMessages(account, "inbox");
@@ -453,16 +486,24 @@ export default function CompanyInboxPage() {
               options={FOLDER_OPTIONS}
             />
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => loadMessages()}
-            disabled={isRefreshing}
-          >
-            <RefreshCw className={cn("size-4", isRefreshing && "animate-spin")} />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setBlockedOpen(true)}>
+              <Ban className="size-4" />
+              Blocked senders
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => loadMessages()}
+              disabled={isRefreshing}
+            >
+              <RefreshCw className={cn("size-4", isRefreshing && "animate-spin")} />
+              Refresh
+            </Button>
+          </div>
         </div>
+
+        <BlockedSendersDialog open={blockedOpen} onOpenChange={setBlockedOpen} canEdit={canEdit} />
 
         {notice && (
           <div
@@ -479,7 +520,7 @@ export default function CompanyInboxPage() {
                 variant="outline"
                 size="sm"
                 disabled={isMoving}
-                onClick={() => handleRestore(notice.undo!.account, notice.undo!.trashUid)}
+                onClick={() => handleRestore(notice.undo!.account, notice.undo!.trashUid, notice.undo!.unblock)}
               >
                 Undo
               </Button>
@@ -666,7 +707,7 @@ export default function CompanyInboxPage() {
                             size="sm"
                             disabled={isMoving}
                             onClick={handleTrash}
-                            title="Move to Trash"
+                            title="Move to Trash and block this sender"
                             className="text-muted-foreground hover:text-destructive"
                           >
                             <Trash2 className="size-4" />

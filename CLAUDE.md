@@ -534,6 +534,24 @@ in `lib/actions/feedback.ts` after its checks.
   `feedback.status` / `resolved_by` / `resolved_at` hold the current state. Delete is a hard delete (cascades to events)
   behind a confirmation dialog.
 
+### Company Inbox blocklist (`mail_blocked_senders`)
+
+Backs the **Blocked senders** dialog on `/others/company-inbox` (`blocked-senders-dialog.tsx`). DDL:
+`sql/mail_blocked_senders_migration.sql`, run by hand. RLS on with **no policies**; the store is
+`lib/mail-blocklist.ts` (plain server module), the dialog's actions are `lib/actions/mail-blocklist.ts`
+(view = page access, writes = `requireItemEdit("others", "company-inbox")`). One list covers both mailboxes.
+
+- **Delete blocks the sender** (`trashMailImpl` → `autoBlockSender`, `source='auto_delete'`). The address is the reply
+  target (Reply-To, the Shopify form's customer, else From), via `blockTargetOf()`. Our own mailboxes (`OWN_MAILBOXES`) and
+  relays (`RELAY_SENDER_RE`, `*@shopify.com`) are never auto-blocked, since one relay address carries every customer.
+- **Enforcement happens on inbox load, not on a schedule**: `listMailEmailsImpl` matches the newest `LIST_LIMIT`
+  envelopes' From/Reply-To against the list and MOVEs hits to Trash. Only mail whose IMAP **internal date** is after the
+  entry's `blocked_since` counts, so blocking never sweeps up older conversations. Mail that arrives while nobody opens the
+  page sits in webmail's inbox until the next load. Editing an address resets `blocked_since` and its counts.
+- **Restore unblocks**: Trash-view Restore removes the message's From/Reply-To from the list (else the next load would move it
+  straight back). Undo after a delete only unblocks when that delete created the entry (`blocked.added`).
+- A missing table or DB error degrades to "no blocklist": nothing is hidden or moved.
+
 ### Calendar recurrence (`/others/calendar`)
 
 A task is one `calendar_tasks` row; recurring ones are expanded client-side by `expandTask()` in
