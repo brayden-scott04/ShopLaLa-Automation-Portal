@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChartColumnBig, Pencil, Users } from "lucide-react";
+import { CalendarClock, ChartColumnBig, Pencil, Users } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -119,8 +119,8 @@ export default function TeamPage() {
       />
 
       <div className="p-6 md:p-8">
-        {canSeeOverview && (
-          <div className="mb-4 flex justify-end">
+        <div className="mb-4 flex flex-wrap justify-end gap-2">
+          {canSeeOverview && (
             <Link
               href="/team/skills"
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
@@ -128,8 +128,16 @@ export default function TeamPage() {
               <ChartColumnBig className="size-4" />
               {t("skillsDashboard.overviewButton")}
             </Link>
-          </div>
-        )}
+          )}
+          {/* Everyone: availability is useful to the whole team, not just managers. */}
+          <Link
+            href="/team/schedule"
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            <CalendarClock className="size-4" />
+            {t("teamSchedule.button")}
+          </Link>
+        </div>
 
         {error && (
           <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">

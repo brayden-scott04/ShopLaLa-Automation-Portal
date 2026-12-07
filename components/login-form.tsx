@@ -34,7 +34,13 @@ export function LoginForm() {
         return;
       }
 
-      router.push("/dashboard");
+      // The route resolves their chosen landing page (Profile settings) against their access.
+      const data = await res.json().catch(() => ({}));
+      const target =
+        typeof data.redirect === "string" && data.redirect.startsWith("/") && !data.redirect.startsWith("//")
+          ? data.redirect
+          : "/dashboard";
+      router.push(target);
       router.refresh();
     } catch {
       setError(t("login.failed"));

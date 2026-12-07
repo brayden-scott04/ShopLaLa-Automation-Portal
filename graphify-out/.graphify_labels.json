@@ -88,6 +88,11 @@
   "86": "CalendarSummary",
   "87": "canManageProfiles",
   "88": "package.json",
+  "89": "session.ts",
   "90": "canManageProfiles",
-  "91": "listing-table.tsx"
+  "91": "listing-table.tsx",
+  "94": "ai-chat.ts",
+  "95": "use-persisted-state.ts",
+  "96": "page.tsx",
+  "97": "pricing-update.ts"
 }

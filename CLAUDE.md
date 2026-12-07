@@ -33,6 +33,7 @@ automation-portal/
 │       ├── visual/<id>/                    # Visual group pages
 │       ├── others/<id>/                    # Others group pages (calendar, tasks, company-inbox, …)
 │       ├── team/page.tsx                   # Read-only staff directory (username + role), visible to all staff
+│       ├── team/schedule/page.tsx          # Team work schedule dashboard (all staff)
 │       └── admin/users/page.tsx            # Create staff accounts + manage roles (admin only)
 ├── components/
 │   ├── ui/                                 # Base UI (Button, Input, Card, Skeleton, etc.)
@@ -743,6 +744,27 @@ These back the **Skills** tab of `/team/<username>`. They replace the `# Skills`
   - All three views refetch every 30s while visible (`useVisiblePolling`, `lib/use-visible-polling.ts`). Skills added in
     the last `NEW_SKILL_DAYS` (14) get a "New" badge.
 
+### Work schedules (`staff_work_schedules`)
+
+Each person's usual weekly hours. Entered by the person themselves on **Profile settings** (`/settings`, right-hand
+"Work schedule" card, `components/team/work-schedule-editor.tsx`), shown on the **Work Schedule** tab of
+`/team/<username>` (`?tab=schedule`, `staff-schedule-view.tsx`) and on **`/team/schedule`**
+(`team-schedule-dashboard.tsx`, the "Team work schedule" button on `/team`). DDL: `sql/staff_work_schedule_migration.sql`,
+run by hand; until then every schedule reads as "not set" and saving returns `errors.workScheduleNotReady`.
+
+- One row per `username` (FK, `ON UPDATE CASCADE`, `ON DELETE CASCADE`): `timezone` (IANA) and `days` jsonb, always 7
+  entries Monday first: `{ working, start, end, breaks: [{ start, end, label }] }`, times `"HH:MM"` in that timezone.
+  `end <= start` = the shift runs past midnight. Off days keep their times so switching them back on restores them.
+- Validation is `workScheduleSchema` + `dayIssue()` in `lib/work-schedule.ts` (breaks inside the shift, no overlaps), run
+  in the editor and again in `saveMyWorkSchedule`. **Only your own row can be written**; anyone signed in can read all.
+  RLS on with no policies, service client in `lib/actions/work-schedule.ts`.
+- **All hours are computed, nothing is stored**: `lib/work-schedule.ts` places a weekly template on real dates via
+  `intervalsBetween()` / `hoursOnDate()` (Intl-based zone conversion, DST-safe), so the dashboard can show everyone in one
+  viewing time zone and a shift can land on a different day there. Week = Monday–Sunday. It is the usual pattern, not
+  attendance: leave and holidays are not subtracted.
+- `/team/schedule` is visible to every staff member (not a `NAV_GROUPS` page). `schedule` is a reserved username, like
+  `skills`, since the static route would shadow `/team/schedule`.
+
 ### Supply Partners tables
 
 These back `/supply-chain/partners`, which has two views: **Factories** and **Forwarders**. Large colour-coded tiles switch between them (`?view=forwarders`).
@@ -880,6 +902,21 @@ Each person picks a language on **Profile settings** (`/settings`). The choice i
 > - **Not yet converted:** Supply Chain, Market Ops and the Automations & Tools pages. In 中文 mode they still show English.
 
 **What is not translated:** staff-entered data (task names, partner notes, SKUs, priority-level labels) and generated Excel or Telegram output. The one exception is the skills catalogue: `skills.task_zh` and `skills.description_zh` are optional Chinese text, shown in 中文 mode with the English as fallback. They're seeded as drafts for staff to review.
+
+### Default page (`staff.default_page`)
+
+Each person picks where they land after signing in, on **Profile settings** (`/settings`, "Default
+page" card). DDL: `sql/staff_default_page_migration.sql`, run by hand; until then everyone keeps
+landing on the Dashboard.
+
+- Stores a page path (`/others/tasks`); `null` = Dashboard. Choices are the sidebar's fixed pages
+  (`FIXED_LANDING_PAGES` in `lib/default-page.ts`: Dashboard, Team, Org chart) plus every
+  `NAV_GROUPS` page the person can open (`getDefaultPageSettings` / `setDefaultPage` in
+  `lib/actions/staff.ts`).
+- **Resolved at use time, not trusted:** `resolveLandingPath()` sends them to the Dashboard if the
+  stored path no longer exists (a moved URL) or they've since lost access. The login route returns
+  it as `redirect` (`landingPathFor()` in `lib/permissions.ts`, since the new cookie can't be read
+  back in the same request); `/` uses `getMyLandingPath()`.
 
 ## Server Actions
 

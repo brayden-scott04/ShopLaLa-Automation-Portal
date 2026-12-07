@@ -16,6 +16,7 @@ import {
 } from "@/lib/roles";
 import { NAV_GROUPS } from "@/lib/nav";
 import { getT } from "@/lib/i18n/server";
+import { DEFAULT_LANDING_PATH, resolveLandingPath } from "@/lib/default-page";
 
 /** Every grantable item id per section — the universe an admin can grant from. */
 export const ALL_ITEM_IDS = Object.fromEntries(
@@ -157,4 +158,34 @@ export async function requireItemEdit(
   if (levels.includes("edit")) return null;
   if (levels.includes("view")) return (await getT())("errors.viewOnly");
   return "Forbidden";
+}
+
+/**
+ * Where a person should land after logging in, from their role and raw `staff.permissions` /
+ * `staff.default_page` values. The login route uses this because the session cookie it has just
+ * set can't be read back in the same request.
+ */
+export function landingPathFor(role: Role, rawPermissions: unknown, defaultPage: unknown): string {
+  const stored = typeof defaultPage === "string" ? defaultPage : null;
+  if (role === "admin") return resolveLandingPath(stored, () => true);
+  const { permissions } = resolveAll(role, sanitizeStoredAccess(rawPermissions));
+  return resolveLandingPath(stored, (section, id) => permissions[section as Section].includes(id));
+}
+
+/** The signed-in person's landing page (backs "/"). Dashboard when signed out or not chosen. */
+export async function getMyLandingPath(): Promise<string> {
+  const session = await getSession();
+  if (!session) return DEFAULT_LANDING_PATH;
+  const supabase = await createClient();
+  // Its own query, so a database without the column (before
+  // sql/staff_default_page_migration.sql) just falls back to the Dashboard.
+  const { data } = await supabase
+    .from("staff")
+    .select("default_page")
+    .eq("username", session.username)
+    .maybeSingle();
+  const { permissions } = await getMyPermissions();
+  return resolveLandingPath(data?.default_page, (section, id) =>
+    permissions[section as Section].includes(id),
+  );
 }

@@ -11,15 +11,17 @@ import { useT } from "@/lib/i18n/client";
 import { getStaffProfile, type StaffProfile } from "@/lib/actions/staff-profile";
 import { StaffProfileView } from "@/components/team/staff-profile-view";
 import { StaffSkillsView } from "@/components/team/staff-skills-view";
+import { StaffScheduleView } from "@/components/team/staff-schedule-view";
 
-type Tab = "profile" | "skills";
+type Tab = "profile" | "skills" | "schedule";
 
-/** /team/<username>: Profile first, Skills as the second tab (?tab=skills). */
+/** /team/<username>: Profile first, then Skills (?tab=skills) and Work Schedule (?tab=schedule). */
 export function StaffDrilldown({ username }: { username: string }) {
   const t = useT();
   const router = useRouter();
   const pathname = usePathname();
-  const tab: Tab = useSearchParams().get("tab") === "skills" ? "skills" : "profile";
+  const tabParam = useSearchParams().get("tab");
+  const tab: Tab = tabParam === "skills" || tabParam === "schedule" ? tabParam : "profile";
 
   const [profile, setProfile] = useState<StaffProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,10 +71,11 @@ export function StaffDrilldown({ username }: { username: string }) {
           {!notFound && (
             <SegmentedControl<Tab>
               value={tab}
-              onValueChange={(next) => router.replace(next === "skills" ? `${pathname}?tab=skills` : pathname)}
+              onValueChange={(next) => router.replace(next === "profile" ? pathname : `${pathname}?tab=${next}`)}
               options={[
                 { value: "profile", label: t("team.tabProfile") },
                 { value: "skills", label: t("team.tabSkills") },
+                { value: "schedule", label: t("team.tabSchedule") },
               ]}
             />
           )}
@@ -82,6 +85,8 @@ export function StaffDrilldown({ username }: { username: string }) {
           <p className="text-sm text-muted-foreground">{t("team.notFound", { username })}</p>
         ) : tab === "skills" ? (
           <StaffSkillsView username={username} />
+        ) : tab === "schedule" ? (
+          <StaffScheduleView username={username} />
         ) : isLoading ? (
           <div className="space-y-4">
             <Skeleton className="h-36 rounded-xl" />

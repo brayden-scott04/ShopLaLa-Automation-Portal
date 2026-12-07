@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { createClient } from "@/lib/supabase/server";
 import { signSession, setSessionCookie } from "@/lib/session";
 import { toRole } from "@/lib/roles";
+import { landingPathFor } from "@/lib/permissions";
 import { toLocale } from "@/lib/i18n/config";
 import { getT, setLocaleCookie } from "@/lib/i18n/server";
 
@@ -47,5 +48,19 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
   if (pref?.language) await setLocaleCookie(toLocale(pref.language));
 
-  return NextResponse.json({ ok: true });
+  // Their chosen landing page (Profile settings), checked against their current access. Its own
+  // query for the same reason as above: before sql/staff_default_page_migration.sql it just errors
+  // and they land on the Dashboard.
+  const { data: landing } = await supabase
+    .from("staff")
+    .select("default_page, permissions")
+    .eq("username", staff.username)
+    .maybeSingle();
+  const redirectTo = landingPathFor(
+    toRole(staff.role),
+    landing?.permissions,
+    landing?.default_page,
+  );
+
+  return NextResponse.json({ ok: true, redirect: redirectTo });
 }

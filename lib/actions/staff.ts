@@ -4,7 +4,13 @@ import bcrypt from "bcryptjs";
 import { createClient } from "@/lib/supabase/server";
 import { getSession } from "@/lib/session";
 import { type Role, type StoredAccess, canManageUsers, fromStoredAccess } from "@/lib/roles";
-import { sanitizeStoredAccess } from "@/lib/permissions";
+import { getMyPermissions, sanitizeStoredAccess } from "@/lib/permissions";
+import { NAV_GROUPS } from "@/lib/nav";
+import {
+  DEFAULT_LANDING_PATH,
+  FIXED_LANDING_PAGES,
+  resolveLandingPath,
+} from "@/lib/default-page";
 
 import { getT, setLocaleCookie } from "@/lib/i18n/server";
 import { LOCALES, type Locale } from "@/lib/i18n/config";
@@ -17,7 +23,8 @@ async function tr(key: MessageKey, vars?: Vars): Promise<string> {
 
 const USERNAME_PATTERN = /^[a-z0-9_-]{3,32}$/;
 /** Static routes under /team/<username> that an account name would be shadowed by. */
-const RESERVED_USERNAMES = new Set(["skills"]);
+// Static routes under /team/ that would shadow /team/<username>.
+const RESERVED_USERNAMES = new Set(["skills", "schedule"]);
 
 /** Applies to self-service changes only; createStaffMember still accepts any non-empty password. */
 const MIN_PASSWORD_LENGTH = 8;
@@ -358,4 +365,62 @@ export async function setLanguage(locale: Locale) {
   // adds the column (42703 = undefined column); only the cross-device memory is missing until then.
   const error = dbError && dbError.code !== "42703" ? dbError.message : null;
   return { data: { locale }, error };
+}
+
+/** Pages the signed-in person may choose as their landing page, in sidebar order. */
+async function landingChoices(): Promise<string[]> {
+  const { permissions } = await getMyPermissions();
+  return [
+    ...FIXED_LANDING_PAGES.map((p) => p.href),
+    ...NAV_GROUPS.flatMap((group) =>
+      group.items
+        .filter((item) => item.ungated || permissions[group.section].includes(item.id))
+        .map((item) => item.href),
+    ),
+  ];
+}
+
+/**
+ * The signed-in person's landing-page setting: `current` is the path they'll land on (their
+ * choice, or the Dashboard if unset or no longer reachable) and `options` every path they can pick.
+ */
+export async function getDefaultPageSettings(): Promise<{
+  data: { current: string; options: string[] } | null;
+  error: string | null;
+}> {
+  const session = await getSession();
+  if (!session) return { data: null, error: "Unauthorized" };
+
+  const options = await landingChoices();
+  const client = await createClient();
+  // Before sql/staff_default_page_migration.sql the column is missing; show the Dashboard.
+  const { data } = await client
+    .from("staff")
+    .select("default_page")
+    .eq("username", session.username)
+    .maybeSingle();
+  const current = resolveLandingPath(data?.default_page, () => true);
+  return {
+    data: { current: options.includes(current) ? current : DEFAULT_LANDING_PATH, options },
+    error: null,
+  };
+}
+
+/** Saves the page the signed-in person lands on after logging in. The Dashboard is stored as null. */
+export async function setDefaultPage(path: string) {
+  const session = await getSession();
+  if (!session) return { data: null, error: "Unauthorized" };
+  if (typeof path !== "string" || !(await landingChoices()).includes(path)) {
+    return { data: null, error: await tr("errors.invalidDefaultPage") };
+  }
+
+  const client = await createClient();
+  const { error: dbError } = await client
+    .from("staff")
+    .update({ default_page: path === DEFAULT_LANDING_PATH ? null : path })
+    .eq("username", session.username);
+
+  // 42703 = undefined column: sql/staff_default_page_migration.sql hasn't been run yet.
+  if (dbError?.code === "42703") return { data: null, error: await tr("errors.defaultPageUnavailable") };
+  return { data: { path }, error: dbError?.message ?? null };
 }
