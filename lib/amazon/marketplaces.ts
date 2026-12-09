@@ -44,7 +44,7 @@ export const MARKETPLACES = {
   // --- North America -------------------------------------------------------
   US: { id: "ATVPDKIKX0DER",  currency: "USD", region: "NA", live: true,  label: "United States" },
   CA: { id: "A2EUQ1WTGCTBG2", currency: "CAD", region: "NA", live: true,  label: "Canada" },
-  MX: { id: "A1AM78C64UM0Y8", currency: "MXN", region: "NA", live: false, label: "Mexico" },
+  MX: { id: "A1AM78C64UM0Y8", currency: "MXN", region: "NA", live: true,  label: "Mexico" },
 
   // --- Europe ---------------------------------------------------------------
   // NL, BE, IE, SE, PL and the Middle East marketplaces (AE, SA) were removed on 2026-11-27:
