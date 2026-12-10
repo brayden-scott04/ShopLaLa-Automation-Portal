@@ -30,6 +30,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
 import {
   addProductPrice,
   deleteProductPrice,
@@ -301,6 +302,7 @@ export function ProductsView({
                 )}
                 {canEdit && (
                   <>
+                    <DownloadTemplateButton kind="products" buttonClass={secondaryBtn} />
                     <button onClick={() => setImportOpen(true)} className={secondaryBtn}>
                       <Upload className="size-4" />
                       Import from Excel
@@ -897,6 +899,7 @@ function ImportPricesSheet({
               {isPending && <p className="text-xs text-muted-foreground">Reading file…</p>}
             </div>
           )}
+          {!preview && <TemplateHint kind="products" />}
 
           {error && (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">

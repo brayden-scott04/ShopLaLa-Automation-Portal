@@ -41,6 +41,7 @@ import {
 } from "@/lib/actions/price-change-plans";
 import { analyzeBulkPriceImport, type DetectedPriceImportSheet } from "@/lib/actions/price-plan-import";
 import { useCanEdit } from "@/components/item-access";
+import { TemplateHint } from "@/components/download-template-button";
 import type { MarketplaceCode, SkuDetail, PricingResult } from "@/lib/amazon/sp-api";
 import { MARKETPLACES, marketplacesByRegion, formatMoney } from "@/lib/amazon/marketplaces";
 
@@ -1317,6 +1318,13 @@ function NewBulkPricePlanSheet({
                       <span className="text-muted-foreground"> — every row already has a target price from the file.</span>
                     )}
                   </div>
+                )}
+
+                {selected.size === 0 && (
+                  <TemplateHint kind="price-change-plans" className="mt-2">
+                    Any sheet with a SKU column works; Target Price and Step columns are picked up too. Starting from
+                    scratch? Download the template: it has the columns, a guide and an example beside the table.
+                  </TemplateHint>
                 )}
 
                 {detected && detected.length > 0 && (

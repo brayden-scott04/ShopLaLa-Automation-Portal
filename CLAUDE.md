@@ -653,6 +653,44 @@ The portal writes only alert status (`updateBsrAlertStatus` in `lib/actions/tren
   applied 2026-10-24 with a backfill).
 - **`bsr_sync_runs`**: append-only run log, with `asins_failed` for per-ASIN call failures.
 
+### Search Terms (`ads_search_terms`, `ads_targeted_terms`, `ads_search_term_sync_runs`)
+
+These back `/market-ops/automations/search-terms`: customer search terms that led to orders in
+Sponsored Products and Sponsored Brands, in every marketplace with a seller Ads profile (16 as of
+2026-12), and whether each one is already targeted. Used for search-term harvesting.
+**Read-only both ways**: the page never writes, and the sync never changes anything in Amazon.
+DDL: `sql/ads_search_terms_migration.sql`, run by hand. RLS on with **no policies**; the portal
+reads through the service client after `getItemAccess("marketOps", "search-terms")`
+(`lib/actions/search-terms.ts`).
+
+**The data comes from the sibling `LaLaGreen-PPC-Task` repo**, not Daily-Report, because that
+repo already authenticates against all three Ads regions (NA/EU/FE).
+- `search_terms_sync.py`, `POST /sync-search-terms` (`?days=N`, max 90, for a one-off backfill).
+- n8n `n8n/search-terms-sync.json`: daily at 18:00 SGT, when every marketplace's previous day has
+  closed. Telegram on error/timeout only. Deployed to the VPS by hand, like the rest of that repo.
+- Each run re-pulls the last **14 days** (per profile's own time zone, ending yesterday), because
+  Amazon keeps attributing late orders. SP uses 7-day orders/sales, SB 14-day.
+
+- **`ads_search_terms`**: one row per `(report_date, country_code, ad_product, campaign_id,
+  ad_group_id, keyword_id, search_term)`, from the `spSearchTerm` / `sbSearchTerm` DAILY reports.
+  Money is in the marketplace's own currency. `search_term` is lowercased and single-spaced.
+  - **Retention**: rows with no orders are pruned after 95 days (about what Amazon keeps), rows with
+    orders after 400. Spend/ACOS older than 95 days is therefore understated; the page says so.
+- **`ads_targeted_terms`**: what each marketplace already targets, **aggregated** by
+  `(country_code, ad_product, term, match_type)`, from Amazon's Exports API (`POST
+  /targets/export`, enabled + paused): keywords as EXACT/PHRASE/BROAD, SP product targets as
+  `ASIN`, negative keywords as `NEG_EXACT`/`NEG_PHRASE` (shown, never counted as targeted). Not
+  one row per ad group: US alone has ~450k SB targets, which the export returns in ~3 minutes
+  where paging `/sb/keywords` would take over an hour. Replaced per (country, ad product) only
+  when that export completed.
+- **`ads_search_term_sync_runs`**: one row per run; `countries` jsonb holds each marketplace's
+  currency, time zone, window and row counts, and is where the page gets its marketplace list.
+- **`ads_converted_search_terms(country, from, to)`** RPC: one jsonb array of converted terms per
+  (ad product, term) with totals and `targeted`, so the 1000-row cap doesn't apply.
+- **Status** (`termStatus()` in `lib/search-terms-constants.ts`): `new` = not targeted anywhere in
+  the marketplace; `partial` = phrase/broad only, or exact only in the other ad type; `exact` =
+  already exact (or an ASIN target) in this ad type. ASIN-looking terms (`b0` + 8) only check ASIN targets.
+
 ### Notifications (`notifications`) and pings
 
 Backs the Dashboard's top section: **Upcoming** on the left (open Tasks I'm on, split into "Due soon" ≤7 days/overdue and "Tasks to do", plus my calendar for the next 7 days via `getUpcomingTasks`), **Notifications** on the right. DDL: `sql/notifications_migration.sql`, run by hand. RLS on with **no policies**: all access is the service client in `lib/actions/notifications.ts`, filtered to the caller.
@@ -780,27 +818,36 @@ The DDL and seed are in `sql/supply_partners_migration.sql`, which is run by han
 
 ### Sourcing (`sourcing_*`)
 
-Backs `/supply-chain/sourcing`, ported from the "采购寻源" HTML prototype (which kept everything in
-the browser). DDL: `sql/sourcing_migration.sql`, applied 2026-12-03. All four tables have RLS on with
-**no policies**; reads and writes use the service client in `lib/actions/sourcing.ts` after the page
-check (view = `isAllowed`, writes = `requireItemEdit("supplyChain", "sourcing")`).
+Backs `/supply-chain/sourcing`, rebuilt on 2026-12-10 from the **"新品寻源" prototype** (`assets/采购寻源.html` +
+`新品寻源_空白报价模板_含合并填写示例.xlsx`, outside the repo). DDL: `sql/sourcing_migration.sql` (applied 2026-12-03) **plus
+`sql/sourcing_v2_migration.sql`, which must be run before deploying the v2 code** (additive; old columns kept, drop block at
+the end). All four tables have RLS on with **no policies**; reads and writes use the service client in
+`lib/actions/sourcing.ts` after the page check (view = `isAllowed`, writes = `requireItemEdit("supplyChain", "sourcing")`).
+**Fully i18n-converted** (`sourcing.*` keys; the zh text is the prototype's own wording).
 
-- **`sourcing_products`**: one product request. `stage` is `pending` ("To source") → `found`
-  ("Sourced") → `history`, and the edit dialog's "Move to" can send it back. The list's "Progress"
-  pill is **derived** (`progressOf()`), not stored. `refs` jsonb is `[{url, note}]`.
-- **`sourcing_suppliers`** (cascade) → **`sourcing_quotes`** (cascade). A quote's `sizes` jsonb is
-  `[{name, dimensions, packs: [{qty, price, costTerms, structure, inner, outer, perCarton, weight}]}]`,
-  always passed through `sanitizeSizes()` and saved whole by the size dialog (`saveQuoteSizes`).
-  Supplier `name` is the tab label and follows `company` when that is set.
-- **`sourcing_files`**: base64 files keyed to a product (`reference_image` | `workbook` | `quote_image`),
-  uploaded through `POST /api/sourcing/files` (server action bodies cap at 1 MB; 4 MB limit) and
-  served by `GET /api/sourcing/files/<id>` (images inline except SVG, `?download=1` for attachments).
-  An upload replaces and deletes the slot's previous file.
-- **Complete sourcing** re-runs `completionIssues()` (`lib/sourcing-constants.ts`) on the server: one
-  supplier with finder + company and one quote with photo, a size, a priced pack and MOQ.
-- **Finder lock**: "Save supplier" sets `finder_locked`; `updateSupplierField` then refuses `finder`.
-- **History is read-only**: every supplier/quote/file write refuses an archived request.
-- Supply Chain isn't i18n-converted, so the page's English text is inline.
+- **Two views**: 新品 (stages `pending` + `found`, found rows get an 已找到 badge) and 历史记录 (`history`). Rows expand
+  in place (`?id=` deep-links one open, `?view=history`). 归档 archives; 移回新品 restores to `found` if `imported_at` is set,
+  else `pending`. History is read-only: every factory/quote/file write refuses it.
+- **`sourcing_products`**: only the name is required. `imported_at` = last successful Excel import.
+- **`sourcing_suppliers`** (工厂, cascade) → **`sourcing_quotes`** (one flat line each, cascade). Field lists and DB column
+  maps are `SUPPLIER_FIELD_COLUMNS` / `QUOTE_FIELD_COLUMNS` in `lib/sourcing-constants.ts` (`config` = column
+  `accessories`). Quote `status` is a `QUOTE_STATUSES` key (9 sample states) **or free text kept as typed in the Excel**,
+  so there's no CHECK; `statusFromText()` maps the Chinese labels back to keys.
+- **上传 Excel** parses the quote template **in the browser** (`lib/sourcing-workbook.ts`, ported from the prototype;
+  DOMParser + DecompressionStream, never import server-side), because a workbook with photos can exceed Vercel's ~4.5 MB
+  body limit. Any issue (cell-addressed, translated) blocks the import. Otherwise `importSourcingWorkbook()` **replaces**
+  all factories, quotes and quote photos and sets `found` + `imported_at`; the browser then uploads each picture once (a
+  merged photo cell is shared via `alsoQuoteIds`) and the workbook itself if ≤ 4 MB (else it isn't kept, and the user is told).
+  Merged photo/colour/accessory cells are stored in `sourcing_quotes.merged` and shown as tall cells.
+- **Quote photos can be shared** by several quotes: deletes go through `deleteUnusedPhotos()` / the upload route's
+  still-referenced check, never a blind delete.
+- **`sourcing_files`**: base64, uploaded through `POST /api/sourcing/files` (4 MB per file), served by
+  `GET /api/sourcing/files/<id>`. 查看 Excel re-downloads the workbook and renders it client-side (`excel-viewer.tsx`).
+- The quote template is a static file, `public/sourcing/quote-template.xlsx`. The parser matches its Chinese headers
+  literally, so changing the template means changing `COLUMNS_V2` / the block offsets in `readFactoryQuotes()`.
+- **Import products from Excel** (`previewSourcingImport` → `importSourcingRequests`) is the separate bulk *new-product*
+  list (`lib/sourcing-import.ts`, template `GET /api/sourcing/template`); unchanged by v2 apart from i18n. Its per-column
+  notes and per-row parser messages are still English.
 
 ### Price List (`sku_price_ranges`)
 
@@ -817,6 +864,18 @@ Backs `/market-ops/price-list` (Market Ops, below Products). For every US SKU it
   - **Current price and FBA fee**: the latest US `fba_fee_snapshots` (`sales_price`, then `your_price`).
   - **Landing cost and factory**: `product_prices`.
   - **Active plan**: `price_change_plans`.
+- **Price history** has no table of its own. It reads the daily `your_price` / `sales_price` in US `fba_fee_snapshots` (kept 400 days; data starts 2026-10-01).
+  - The table's "Now" cell shows the move since the oldest snapshot within `PRICE_TREND_DAYS` (30) (`trendFromPrice`, `trendDate`).
+  - The expanded row's **Price history** panel (`components/price-list/price-history.tsx`, `getSkuPriceHistory`) charts both prices against Low / Ideal / High and break-even, and lists every change. `priceChanges()` in `lib/price-list.ts` merges a same-day identical Your/Sales move into one "Both prices" row.
+  - It is the price Amazon reported each day, not a log of who changed it. Range (Low/Ideal/High) edits still keep only the latest `range_updated_at` / `by`.
+- **Adding SKUs** (edit access; all writes go to `sku_price_ranges` only, never the Master List):
+  - **Add SKU** dialog → `addPriceListSku`. It refuses a SKU that already has a range row.
+  - **Import from Excel** → `previewPriceListImport` → `importPriceList`. The import **re-uploads and re-parses the file** rather than trusting preview rows from the browser. It upserts by SKU and never deletes. A blank cell keeps the stored value and `clear` empties it. A row with a bad value, or one that would break Low ≤ Ideal ≤ High, is skipped and the rest import.
+  - **Download template** → `GET /api/price-list/template` (view access), built by `lib/xlsx/price-list-template.ts`.
+  - The columns, header aliases and per-cell validation live in one place, `lib/price-list-import.ts` (`IMPORT_COLUMNS`, `parseRowCells`), shared by the template, the parser and the Add SKU dialog. Add a column there, not in three places.
+  - A SKU added here that isn't on the Master List still shows, at the end of the list (ranges-only rows).
+  - The template's "Price List" sheet has a legend beside the table (columns I–K: every column, each Flexibility option, the upload rules), plus a hint on each cell. The parser only reads the columns it knows, so the legend is ignored on upload.
+  - **What each Flexibility tag means** is `FLEXIBILITY_HELP` in `lib/price-list.ts`. The pricing sheet only had the words; these are the portal's working definitions, shown in the template and next to every Flexibility picker (`FlexibilityHint`).
 - **Profit model** (`lib/price-list.ts`, which matches the sheet): profit = price × (1 − 39.5%) − fixed cost.
   - The 39.5% is 15% referral, 10% PPC, 8.5% returns and 6% misc.
   - Fixed cost = landing (RMB ÷ the page's exchange rate) + FBA fee + storage.
@@ -826,6 +885,48 @@ Backs `/market-ops/price-list` (Market Ops, below Products). For every US SKU it
   - Range edits need edit access to `price-list`.
   - Starting a plan from the expanded row calls `createPricePlan` (US marketplace), so it needs edit access to **Price Change Plans**. The page passes `canCreatePlans` so the button is hidden from everyone else.
   - Reads use the RLS client. Writes use the service client.
+
+### Excel upload templates ("Download template")
+
+Every page with an Excel upload offers a template: a "Download template" button in its toolbar and/or a
+"Don't have the file yet?" box in its upload panel (`DownloadTemplateButton` / `TemplateHint` in
+`components/download-template-button.tsx`). Price List and Sourcing build theirs from the same column list as
+their parsers (`lib/xlsx/price-list-template.ts`, `lib/xlsx/sourcing-template.ts`). The rest (Products, FBA Fee
+Tracker true dims, Listing Score bulk notes, Master List, Price Change Plans bulk, PPC Top Up daily cap) are
+specs in `lib/xlsx/import-templates.ts`, laid out by `lib/xlsx/import-template.ts` and served by
+`GET /api/import-templates/<kind>` (view access to the page). **Their headers must match what each page's
+parser recognises (named on each spec), so change the two together.**
+
+- Row 1 is the exact header only (no `*`: some parsers match header text exactly); a guide sits beside the
+  table from row 2, so no parser ever reads it.
+- Master List, Price Change Plans and PPC parse **every sheet**, so their templates are a single sheet with the
+  example in the guide. The others read only the first sheet and also get "Example" and "Instructions" tabs.
+- PPC's template pre-fills all 144 slots, plus the marketplace from `?country=`.
+
+### Launch Checklist (`launch_products`, `launch_steps`)
+
+Backs `/supply-chain/launch-checklist`: one checklist per new SKU, built from the Supply Chain columns of the
+"Dobie Full version" tab of `New Launch Checklist by Dobie 20261208.xlsx` (outside the repo). Market Ops and
+Visual will get their own pages over the same SKUs later. DDL: `sql/launch_checklist_migration.sql`, run by hand.
+RLS on with **no policies**; service client in `lib/actions/launch-checklist.ts` after the page check (writes:
+`requireItemEdit("supplyChain", "launch-checklist")`). Fully i18n'd (`launchChecklist.*`).
+
+- **The 24 steps live in code** (`LAUNCH_STEPS` in `lib/launch-checklist.ts`): phase, whether it can be N/A, and
+  what its duration counts from (`from`, the sheet's row 14; "SKU created" = the New SKU Form step).
+  `launch_steps` holds one row per touched step (`done_on`, `note`, `not_applicable`); no row = not started, and
+  saving a step with no date, note or N/A deletes the row.
+- **`launch_products.started_on`** is the "first entry" every duration starts from.
+- **Derived, not stored** (`stepStatus()`): Supplier briefing takes the Packaging details date when
+  `new_supplier` is false, unless set by hand (counts as done). ETA shows ETD + `ETA_DAYS_AFTER_ETD` (30) as
+  "expected" only; it is done when someone enters it.
+- **PICs**: `pic_sc` / `pic_mo` null = the factory's `pic_sc` / `pic_mo` fields in Partners (matched by
+  `short_name`, case-insensitive; added to `FACTORY_FIELDS`, no migration). `pic_visual` is free text.
+- **ASIN**: latest US `fba_fee_snapshots` row for the SKU in the last 14 days. Listing status and image (also in
+  the sheet) aren't built yet.
+- Ticking **Box design created** for the first time creates a Task (via `createTrackedTask`) assigned to
+  `BOX_CHECK_USERNAME` (`dobie`) for the final check.
+- **Performance** tab: per-step days per SKU plus averages, supply chain cycle (first entry → ETD) and first
+  entry → ETA. "Actual arrival at Amazon" from the API (the sheet's last column) is not built yet.
 
 ### Product prices (`product_prices`)
 
@@ -960,8 +1061,8 @@ also feeds the dashboard's "Your access" grid, the Manage Users access editor, t
 | Layer 1 (permission `Section` / route prefix) | Layer 2 pages |
 |---|---|
 | Dashboard (`dashboard` / `/dashboard`) | Goal vs Performance\*, Profit Analytics |
-| Supply Chain (`supplyChain` / `/supply-chain`) | Partners, Sourcing\*, Orders\*, Shipments\*, Automations\* |
-| Market Ops (`marketOps` / `/market-ops`) | Products, Price List, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
+| Supply Chain (`supplyChain` / `/supply-chain`) | Partners, Sourcing\*, Launch Checklist, Orders\*, Shipments\*, Automations\* |
+| Market Ops (`marketOps` / `/market-ops`) | Products, Price List, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends, Search Terms (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
 | Visual (`visual` / `/visual`) | Listing Score\* |
 | Others (`others` / `/others`) | Calendar, Finance\*, Tasks, Company Inbox, Feedback |
 

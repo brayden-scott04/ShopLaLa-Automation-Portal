@@ -22,6 +22,8 @@ import {
   type PriceStatus,
 } from "@/lib/price-list";
 import { PriceScale } from "./price-scale";
+import { PriceHistoryPanel } from "./price-history";
+import { FlexibilityHint } from "./price-list-import";
 
 const inputClass =
   "w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring";
@@ -184,6 +186,11 @@ export function PriceListDetail({
           onChanged={onPlansChanged}
         />
       </div>
+
+      {/* ── Full width: how the price has moved ── */}
+      <div className="min-w-0 border-t pt-4 lg:col-span-2">
+        <PriceHistoryPanel row={row} breakEven={be} />
+      </div>
     </div>
   );
 }
@@ -332,6 +339,7 @@ function RangeEditor({ row, onSaved }: { row: PriceListRow; onSaved: (patch: Par
               {pending ? "Saving…" : saved ? "Saved" : "Save"}
             </Button>
           </div>
+          {flex !== (row.flexibility ?? "") && <FlexibilityHint value={flex} />}
           {error && <p className="text-xs text-destructive">{error}</p>}
         </form>
       ) : (

@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -12,111 +11,56 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MAX_FILE_BYTES, type SourcingFileKind } from "@/lib/sourcing-constants";
+import { useT } from "@/lib/i18n/client";
+import type { Translator } from "@/lib/i18n/translate";
+import { MAX_FILE_BYTES, isHttpUrl, isQuoteStatus, type SourcingFileKind } from "@/lib/sourcing-constants";
 
 export const inputClass =
   "w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed read-only:bg-muted/40 read-only:focus:ring-0";
 
+export const QUOTE_TEMPLATE_URL = "/sourcing/quote-template.xlsx";
+export const QUOTE_TEMPLATE_NAME = "新品寻源_空白报价模板_含合并填写示例.xlsx";
+
 export const fileUrl = (id: string, download = false) => `/api/sourcing/files/${id}${download ? "?download=1" : ""}`;
+
+/** A quote's photo: an uploaded file, or a web link given in the Excel. */
+export function quotePhotoSrc(q: { imageId: string | null; imageUrl: string }): string | null {
+  if (q.imageId) return fileUrl(q.imageId);
+  return isHttpUrl(q.imageUrl) ? q.imageUrl : null;
+}
+
+/** Known statuses are translated; anything typed in the Excel is shown as written. */
+export function statusLabel(t: Translator, status: string): string {
+  return isQuoteStatus(status) ? t(`sourcing.statuses.${status}`) : status;
+}
 
 /** Uploads one file into a slot (see app/api/sourcing/files/route.ts). */
 export async function uploadSourcingFile(
+  t: Translator,
   kind: SourcingFileKind,
   targetId: string,
-  file: File
+  file: Blob,
+  options: { fileName?: string; alsoQuoteIds?: string[] } = {}
 ): Promise<{ data: { id: string; fileName: string } | null; error: string | null }> {
   if (file.size > MAX_FILE_BYTES) {
-    return { data: null, error: `Files must be ${MAX_FILE_BYTES / 1024 / 1024} MB or smaller` };
+    return { data: null, error: t("sourcing.errors.fileTooLarge", { mb: MAX_FILE_BYTES / 1024 / 1024 }) };
   }
   const body = new FormData();
-  body.set("file", file);
+  body.set("file", file, options.fileName ?? (file instanceof File ? file.name : "file"));
   body.set("kind", kind);
   body.set("targetId", targetId);
+  if (options.alsoQuoteIds?.length) body.set("alsoQuoteIds", options.alsoQuoteIds.join(","));
   try {
     const res = await fetch("/api/sourcing/files", { method: "POST", body });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) return { data: null, error: json.error ?? `Upload failed (${res.status})` };
+    if (!res.ok) return { data: null, error: json.error ?? t("sourcing.errors.uploadFailed", { status: res.status }) };
     return { data: json.data, error: null };
   } catch {
-    return { data: null, error: "Upload failed. Check your connection and try again." };
+    return { data: null, error: t("sourcing.errors.uploadNetwork") };
   }
 }
 
-/**
- * A text box that saves on blur (or Enter for single-line) when the value changed. Mirrors the
- * prototype's editable boxes; Escape reverts. Read-only for view-only staff and archived requests.
- */
-export function SaveField({
-  value,
-  onSave,
-  placeholder,
-  readOnly,
-  multiline,
-  required,
-  className,
-  ariaLabel,
-}: {
-  value: string;
-  onSave: (value: string) => void;
-  placeholder?: string;
-  readOnly?: boolean;
-  multiline?: boolean;
-  required?: boolean;
-  className?: string;
-  ariaLabel?: string;
-}) {
-  const [draft, setDraft] = useState(value);
-  // Follow the saved value when it changes from outside (refresh, another field's save).
-  const [synced, setSynced] = useState(value);
-  if (synced !== value) {
-    setSynced(value);
-    setDraft(value);
-  }
-
-  function commit() {
-    const next = draft.trim();
-    if (next !== value.trim()) onSave(next);
-  }
-
-  const shared = {
-    value: draft,
-    readOnly,
-    placeholder: readOnly ? "" : placeholder,
-    "aria-label": ariaLabel,
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.target.value),
-    onBlur: commit,
-    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (e.key === "Escape") {
-        setDraft(value);
-        (e.target as HTMLElement).blur();
-      } else if (e.key === "Enter" && (!multiline || !e.shiftKey)) {
-        e.preventDefault();
-        (e.target as HTMLElement).blur();
-      }
-    },
-  };
-
-  return (
-    <div className={cn("relative", className)}>
-      {multiline ? (
-        <textarea {...shared} rows={2} className={cn(inputClass, "min-h-9 resize-y", required && "pr-5")} />
-      ) : (
-        <input {...shared} className={cn(inputClass, required && "pr-5")} />
-      )}
-      {required && <RequiredMark className="top-1.5 right-1.5" />}
-    </div>
-  );
-}
-
-export function RequiredMark({ className }: { className?: string }) {
-  return (
-    <span aria-hidden className={cn("pointer-events-none absolute text-sm font-bold leading-none text-destructive", className)}>
-      *
-    </span>
-  );
-}
-
-/** Labelled field used in the detail grids and dialogs. */
+/** Labelled field used in the dialogs. */
 export function Field({
   label,
   required,
@@ -129,7 +73,7 @@ export function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className={cn("flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted-foreground", wide && "sm:col-span-2 lg:col-span-3")}>
+    <label className={cn("flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted-foreground", wide && "sm:col-span-2")}>
       <span>
         {label}
         {required && <span className="ml-0.5 text-destructive">*</span>}
@@ -143,7 +87,7 @@ export function ConfirmDialog({
   open,
   title,
   description,
-  confirmLabel = "Delete",
+  confirmLabel,
   busy,
   onConfirm,
   onClose,
@@ -156,6 +100,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const t = useT();
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
@@ -164,9 +109,9 @@ export function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
           <Button variant="destructive" onClick={onConfirm} disabled={busy}>
-            {busy ? "Deleting…" : confirmLabel}
+            {busy ? t("common.deleting") : (confirmLabel ?? t("sourcing.confirm"))}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -174,8 +119,18 @@ export function ConfirmDialog({
   );
 }
 
-/** A user-uploaded image from our own API. Plain <img>: these are auth-gated API responses. */
-export function SourcingImg({ id, alt, className, onClick }: { id: string; alt: string; className?: string; onClick?: () => void }) {
+/** A user-uploaded image from our own API (or an Excel-given link). Plain <img>: auth-gated responses. */
+export function SourcingImg({ src, alt, className }: { src: string; alt: string; className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={fileUrl(id)} alt={alt} loading="lazy" onClick={onClick} className={cn("object-contain", className)} />;
+  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" className={cn("object-contain", className)} />;
+}
+
+/** Amber notice inside dialogs. */
+export function FormError({ children }: { children: React.ReactNode }) {
+  if (!children) return null;
+  return (
+    <p role="alert" className="border-l-2 border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+      {children}
+    </p>
+  );
 }

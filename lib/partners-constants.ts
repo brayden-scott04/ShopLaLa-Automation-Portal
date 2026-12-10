@@ -24,6 +24,10 @@ export const FACTORY_FIELDS: PartnerField[] = [
   { key: "trade_term", label: "Trade Term" },
   { key: "payment_term", label: "Payment Term" },
   { key: "sku", label: "SKU" },
+  // Our own people for this factory. Supply Chain → Launch Checklist shows these as each SKU's
+  // PIC (SC) / PIC (MO) unless the checklist overrides them.
+  { key: "pic_sc", label: "Our PIC (Supply Chain)" },
+  { key: "pic_mo", label: "Our PIC (Market Ops)" },
 ];
 
 export const FORWARDER_FIELDS: PartnerField[] = [

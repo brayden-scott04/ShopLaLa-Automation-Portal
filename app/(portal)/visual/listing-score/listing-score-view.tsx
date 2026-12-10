@@ -51,6 +51,7 @@ import { ListingCard } from "@/components/listing-score/listing-card";
 import { useCanEdit } from "@/components/item-access";
 import { ListingTable } from "@/components/listing-score/listing-table";
 import { BulkNotesDialog } from "@/components/listing-score/bulk-notes-dialog";
+import { DownloadTemplateButton } from "@/components/download-template-button";
 import { ListingSheet } from "@/components/listing-score/listing-sheet";
 import { AlertActions, AlertChange, AlertHeading, SEVERITY_STYLES } from "@/components/listing-score/alert-change";
 import { BAND_BG, BAND_TEXT, ScoreRing, relativeTime } from "@/components/listing-score/parts";
@@ -645,9 +646,12 @@ export default function ListingScoreView() {
                   ]}
                 />
                 {canEdit && (
-                  <Button variant="outline" size="sm" className="h-9" onClick={() => setBulkOpen(true)}>
-                    <Upload /> Bulk update
-                  </Button>
+                  <>
+                    <DownloadTemplateButton kind="listing-notes" size="sm" className="h-9" />
+                    <Button variant="outline" size="sm" className="h-9" onClick={() => setBulkOpen(true)}>
+                      <Upload /> Bulk update
+                    </Button>
+                  </>
                 )}
                 <Button variant="outline" size="sm" className="h-9" onClick={exportExcel} disabled={visible.length === 0}>
                   <Download /> Export

@@ -474,7 +474,10 @@ export async function bulkUpdateTrueDims(
   for (let i = headerRow + 1; i < matrix.length; i++) {
     const r = matrix[i] ?? [];
     const sku = String(r[cols.sku] ?? "").trim();
-    if (!sku && r.every((c) => c == null || String(c).trim() === "")) continue;
+    // Blank = nothing in our own columns. Text elsewhere on the row (e.g. the template's guide
+    // beside the table) doesn't make it a row with a missing SKU.
+    const own = [cols.sku, cols.l, cols.w, cols.h, cols.wt].map((j) => r[j]);
+    if (!sku && own.every((c) => c == null || String(c).trim() === "")) continue;
     if (!sku) {
       skipped.push({ row: i + 1, sku: null, reason: "Missing SKU" });
       continue;

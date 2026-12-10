@@ -32,6 +32,18 @@ export interface ExchangeRate {
 }
 
 export const FLEXIBILITY_OPTIONS = ["Tight", "Moderate", "Flexible", "Discontinue"] as const;
+export type Flexibility = (typeof FLEXIBILITY_OPTIONS)[number];
+
+/**
+ * What each pricing-flexibility tag means. The pricing sheet only ever had the words, so these are
+ * the portal's working definitions; shown in the import template's legend and the Add SKU dialog.
+ */
+export const FLEXIBILITY_HELP: Record<Flexibility, string> = {
+  Tight: "Keep the price at or very near Ideal. Only small, short moves (a few %) inside Low to High. Use for core sellers and price-sensitive listings.",
+  Moderate: "The price can move anywhere between Low and High, e.g. to answer a competitor or run a deal, then come back to Ideal.",
+  Flexible: "Free to move across the whole range, including sitting at Low for long promotions or to clear extra stock.",
+  Discontinue: "Being phased out and won't be restocked. Price to sell through the remaining stock, down to Low (never below break-even without approval).",
+};
 
 export interface ActivePlanRef {
   id: string;
@@ -64,6 +76,8 @@ export interface PriceListRow {
   /** Null with a date = imported from the pricing sheet. */
   rangeUpdatedBy: string | null;
   activePlan: ActivePlanRef | null;
+  /** Current-price equivalent from the snapshot ~PRICE_TREND_DAYS ago (PriceListData.trendDate). */
+  trendFromPrice: number | null;
 }
 
 export interface PriceListData {
@@ -71,7 +85,68 @@ export interface PriceListData {
   factories: { id: string; short_name: string }[];
   /** Date of the FBA fee snapshot the current prices and fees come from. */
   snapshotDate: string | null;
+  /** Date of the snapshot trendFromPrice comes from; null when there's no history that far back. */
+  trendDate: string | null;
   exchangeRate: ExchangeRate;
+}
+
+/** How far back the table's "vs 30 days ago" figure looks. */
+export const PRICE_TREND_DAYS = 30;
+/** fba_fee_snapshots is pruned after 400 days, so this is everything we have. */
+export const PRICE_HISTORY_MAX_DAYS = 400;
+
+export interface PriceHistoryPoint {
+  /** SGT snapshot date, YYYY-MM-DD. */
+  date: string;
+  yourPrice: number | null;
+  salesPrice: number | null;
+}
+
+export interface PriceChange {
+  date: string;
+  /** The last snapshot before this one; there may be missing days in between. */
+  fromDate: string;
+  /** "both" = Your Price and Sales Price made the same move that day (the usual case, no sale running). */
+  field: "yourPrice" | "salesPrice" | "both";
+  from: number;
+  to: number;
+}
+
+export interface PriceHistory {
+  points: PriceHistoryPoint[];
+  /** Newest first. */
+  changes: PriceChange[];
+}
+
+/** Every day Your Price or Sales Price differs from the previous snapshot that had a value. */
+export function priceChanges(points: PriceHistoryPoint[]): PriceChange[] {
+  const out: PriceChange[] = [];
+  for (const field of ["yourPrice", "salesPrice"] as const) {
+    let prev: { date: string; value: number } | null = null;
+    for (const p of points) {
+      const v = p[field];
+      if (v === null) continue;
+      if (prev && Math.abs(v - prev.value) >= 0.005) {
+        out.push({ date: p.date, fromDate: prev.date, field, from: prev.value, to: v });
+      }
+      prev = { date: p.date, value: v };
+    }
+  }
+  const merged: PriceChange[] = [];
+  for (const c of out) {
+    if (c.field !== "salesPrice") continue;
+    const twin = out.find(
+      (o) => o.field === "yourPrice" && o.date === c.date && o.from === c.from && o.to === c.to && o.fromDate === c.fromDate
+    );
+    if (twin) {
+      merged.push({ ...c, field: "both" });
+      twin.field = "both"; // marks it as consumed
+    } else {
+      merged.push(c);
+    }
+  }
+  for (const c of out) if (c.field === "yourPrice") merged.push(c);
+  return merged.sort((a, b) => (a.date === b.date ? a.field.localeCompare(b.field) : b.date.localeCompare(a.date)));
 }
 
 export interface FixedCost {

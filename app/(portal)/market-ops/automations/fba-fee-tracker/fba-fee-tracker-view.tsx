@@ -50,6 +50,7 @@ import {
   type TrueDims,
 } from "@/lib/actions/fba-fee-tracker";
 import { useCanEdit } from "@/components/item-access";
+import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
 import {
   ALERT_KIND_LABELS,
   ALERT_STATUS_LABELS,
@@ -593,9 +594,12 @@ export default function FbaFeeTrackerView() {
                 </Tabs>
                 <div className="ml-auto flex gap-2">
                   {canEdit && (
-                    <Button size="sm" variant="outline" onClick={() => setUploadOpen(true)}>
-                      <Upload /> Upload true dimensions
-                    </Button>
+                    <>
+                      <DownloadTemplateButton kind="fba-true-dims" size="sm" />
+                      <Button size="sm" variant="outline" onClick={() => setUploadOpen(true)}>
+                        <Upload /> Upload true dimensions
+                      </Button>
+                    </>
                   )}
                   <Button size="sm" variant="outline" onClick={exportCsv}>
                     <Download /> Export CSV
@@ -1185,6 +1189,7 @@ function UploadDimsDialog({
         </DialogHeader>
         <DialogBody className="space-y-3">
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="text-sm" />
+          {!result && <TemplateHint kind="fba-true-dims" />}
           {error && <p className="text-sm text-destructive">{error}</p>}
           {result && (
             <div className="space-y-2 text-sm">

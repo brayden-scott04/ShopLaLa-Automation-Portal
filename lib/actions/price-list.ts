@@ -1,5 +1,6 @@
 "use server";
 
+import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
@@ -8,11 +9,26 @@ import { isAllowed } from "@/lib/roles";
 import {
   DEFAULT_RMB_PER_USD,
   FLEXIBILITY_OPTIONS,
+  PRICE_HISTORY_MAX_DAYS,
+  PRICE_TREND_DAYS,
+  priceChanges,
   type ActivePlanRef,
+  type PriceHistory,
+  type PriceHistoryPoint,
   type ExchangeRate,
   type PriceListData,
   type PriceListRow,
+  usd,
 } from "@/lib/price-list";
+import {
+  parsePriceListMatrix,
+  parseRowCells,
+  pricesInOrder,
+  TEMPLATE_SHEET,
+  type ImportField,
+  type PriceListImportPreview,
+  type PriceSheetRow,
+} from "@/lib/price-list-import";
 import type { PricePlan } from "@/lib/actions/price-change-plans";
 
 type Result<T> = { data: T | null; error: string | null };
@@ -98,7 +114,25 @@ export async function getPriceList(): Promise<Result<PriceListData>> {
   if (latestRes.error) return { data: null, error: latestRes.error.message };
   const snapshotDate: string | null = latestRes.data?.snapshot_date ?? null;
 
-  const [skusRes, rangesRes, costsRes, factoriesRes, snapsRes, plansRes, fxRes] = await Promise.all([
+  // The oldest snapshot inside the trend window, so "30d" still works if a day or two is missing.
+  let trendDate: string | null = null;
+  if (snapshotDate) {
+    const since = new Date(`${snapshotDate}T00:00:00Z`);
+    since.setUTCDate(since.getUTCDate() - PRICE_TREND_DAYS);
+    const trendRes = await client
+      .from("fba_fee_snapshots")
+      .select("snapshot_date")
+      .eq("country_code", COUNTRY)
+      .gte("snapshot_date", since.toISOString().slice(0, 10))
+      .lt("snapshot_date", snapshotDate)
+      .order("snapshot_date", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (trendRes.error) return { data: null, error: trendRes.error.message };
+    trendDate = trendRes.data?.snapshot_date ?? null;
+  }
+
+  const [skusRes, rangesRes, costsRes, factoriesRes, snapsRes, plansRes, fxRes, trendRes] = await Promise.all([
     selectAll<{ sku: string }>((from, to) =>
       client.from("sku_master_list").select("sku").contains("regions", ["na"]).order("position").range(from, to)
     ),
@@ -136,9 +170,20 @@ export async function getPriceList(): Promise<Result<PriceListData>> {
       .eq("marketplace", COUNTRY)
       .eq("status", "active"),
     client.from("price_list_settings").select("rmb_per_usd, updated_at, updated_by").eq("id", 1).maybeSingle(),
+    trendDate
+      ? selectAll<Pick<SnapshotRow, "sku" | "your_price" | "sales_price">>((from, to) =>
+          client
+            .from("fba_fee_snapshots")
+            .select("sku, your_price, sales_price")
+            .eq("country_code", COUNTRY)
+            .eq("snapshot_date", trendDate)
+            .order("sku")
+            .range(from, to)
+        )
+      : Promise.resolve({ data: [] as Pick<SnapshotRow, "sku" | "your_price" | "sales_price">[], error: null }),
   ]);
 
-  for (const res of [skusRes, rangesRes, costsRes, snapsRes]) {
+  for (const res of [skusRes, rangesRes, costsRes, snapsRes, trendRes]) {
     if (res.error) return { data: null, error: res.error };
   }
   if (factoriesRes.error) return { data: null, error: factoriesRes.error.message };
@@ -159,6 +204,7 @@ export async function getPriceList(): Promise<Result<PriceListData>> {
   const ranges = new Map(rangesRes.data.map((r) => [r.sku, r]));
   const costs = new Map(costsRes.data.map((c) => [c.sku, c]));
   const snaps = new Map(snapsRes.data.map((s) => [s.sku, s]));
+  const earlier = new Map(trendRes.data.map((s) => [s.sku, num(s.sales_price) ?? num(s.your_price)]));
   const plans = new Map<string, ActivePlanRef>();
   for (const p of plansRes.data ?? []) {
     // A SKU can have one Your Price and one Sale Price plan; show the Sale Price one, it's what buyers pay.
@@ -210,10 +256,11 @@ export async function getPriceList(): Promise<Result<PriceListData>> {
       rangeUpdatedAt: range?.range_updated_at ?? null,
       rangeUpdatedBy: range?.range_updated_by ?? null,
       activePlan: plans.get(sku) ?? null,
+      trendFromPrice: earlier.get(sku) ?? null,
     };
   });
 
-  return { data: { rows, factories, snapshotDate, exchangeRate }, error: null };
+  return { data: { rows, factories, snapshotDate, trendDate, exchangeRate }, error: null };
 }
 
 /** Sets the RMB → USD rate used for every SKU's landing cost. */
@@ -319,6 +366,33 @@ export async function savePriceRange(
   return { data: { rangeUpdatedAt: stamp.range_updated_at ?? now, rangeUpdatedBy: stamp.range_updated_by ?? "" }, error: null };
 }
 
+/**
+ * The SKU's daily US Your Price / Sales Price from fba_fee_snapshots (kept 400 days by the
+ * Daily-Report sync), oldest first, plus the days either price moved. A day the SKU is missing
+ * from the report is simply absent, not a zero.
+ */
+export async function getSkuPriceHistory(sku: string): Promise<Result<PriceHistory>> {
+  const { error } = await requirePageAccess();
+  if (error) return { data: null, error };
+
+  const client = await createClient();
+  const { data, error: dbError } = await client
+    .from("fba_fee_snapshots")
+    .select("snapshot_date, your_price, sales_price")
+    .eq("country_code", COUNTRY)
+    .eq("sku", sku)
+    .order("snapshot_date", { ascending: true })
+    .limit(PRICE_HISTORY_MAX_DAYS);
+  if (dbError) return { data: null, error: dbError.message };
+
+  const points: PriceHistoryPoint[] = (data ?? []).map((r) => ({
+    date: r.snapshot_date as string,
+    yourPrice: num(r.your_price),
+    salesPrice: num(r.sales_price),
+  }));
+  return { data: { points, changes: priceChanges(points) }, error: null };
+}
+
 /** The SKU's US price change plans, newest first, for the expanded row. */
 export async function listSkuPricePlans(sku: string): Promise<Result<PricePlan[]>> {
   const { error } = await requirePageAccess();
@@ -345,4 +419,242 @@ export async function listSkuPricePlans(sku: string): Promise<Result<PricePlan[]
     manual_steps_today: 0,
   })) as PricePlan[];
   return { data: plans, error: null };
+}
+
+// ── Adding SKUs: one at a time, or from Excel ─────────────────────────────────────────────
+
+interface StoredRange {
+  sku: string;
+  ideal_price: number | null;
+  low_price: number | null;
+  high_price: number | null;
+  flexibility: string | null;
+  pcs_per_set: number | null;
+  storage_usd: number | null;
+  range_updated_at: string | null;
+  range_updated_by: string | null;
+}
+
+const STORED_RANGE_COLUMNS =
+  "sku, ideal_price, low_price, high_price, flexibility, pcs_per_set, storage_usd, range_updated_at, range_updated_by";
+
+/** What a sheet row turns into once blanks fall back to the stored values. */
+interface MergedRange {
+  sku: string;
+  low_price: number | null;
+  ideal_price: number | null;
+  high_price: number | null;
+  flexibility: string | null;
+  pcs_per_set: number | null;
+  storage_usd: number | null;
+  range_updated_at: string | null;
+  range_updated_by: string | null;
+}
+
+function mergeRow(
+  row: PriceSheetRow,
+  existing: StoredRange | undefined,
+  username: string,
+  now: string
+): { merged: MergedRange; changed: boolean; error: string | null } {
+  const pick = <T,>(v: T | null | undefined, stored: T | null): T | null => (v === undefined ? stored : v);
+  const prior = {
+    low: num(existing?.low_price),
+    ideal: num(existing?.ideal_price),
+    high: num(existing?.high_price),
+    flexibility: existing?.flexibility ?? null,
+    pcs: existing?.pcs_per_set ?? null,
+    storage: num(existing?.storage_usd),
+  };
+  const low = pick(row.low, prior.low);
+  const ideal = pick(row.ideal, prior.ideal);
+  const high = pick(row.high, prior.high);
+  const flexibility = pick(row.flexibility, prior.flexibility);
+  const pcs = pick(row.pcsPerSet, prior.pcs);
+  const storage = pick(row.storageUsd, prior.storage);
+
+  const touchesPrices = row.low !== undefined || row.ideal !== undefined || row.high !== undefined;
+  // Only refuse what this row causes: 8 sheet-imported rows are already out of order, and a file
+  // that only sets their storage shouldn't fail on that.
+  const error =
+    touchesPrices && !pricesInOrder({ low, ideal, high })
+      ? `Prices would be out of order: Low ${usd(low)}, Ideal ${usd(ideal)}, High ${usd(high)}`
+      : null;
+
+  const rangeChanged = existing
+    ? low !== prior.low || ideal !== prior.ideal || high !== prior.high
+    : low !== null || ideal !== null || high !== null;
+  const changed =
+    !existing ||
+    rangeChanged ||
+    flexibility !== prior.flexibility ||
+    pcs !== prior.pcs ||
+    storage !== prior.storage;
+
+  return {
+    merged: {
+      sku: row.sku,
+      low_price: low,
+      ideal_price: ideal,
+      high_price: high,
+      flexibility,
+      pcs_per_set: pcs,
+      storage_usd: storage,
+      range_updated_at: rangeChanged ? now : existing?.range_updated_at ?? null,
+      range_updated_by: rangeChanged ? username : existing?.range_updated_by ?? null,
+    },
+    changed,
+    error,
+  };
+}
+
+async function loadStoredRanges(skus: string[]): Promise<{ data: Map<string, StoredRange>; error: string | null }> {
+  const service = createServiceClient();
+  const out = new Map<string, StoredRange>();
+  // .in() goes in the URL, so keep each batch short enough for it.
+  for (let i = 0; i < skus.length; i += 200) {
+    const { data, error } = await service
+      .from("sku_price_ranges")
+      .select(STORED_RANGE_COLUMNS)
+      .in("sku", skus.slice(i, i + 200));
+    if (error) return { data: out, error: error.message };
+    for (const r of (data ?? []) as StoredRange[]) out.set(r.sku, r);
+  }
+  return { data: out, error: null };
+}
+
+async function readSheet(formData: FormData): Promise<{ matrix: unknown[][] | null; error: string | null }> {
+  const file = formData.get("file");
+  if (!(file instanceof File)) return { matrix: null, error: "No file provided" };
+  if (file.size > 5_000_000) return { matrix: null, error: "File too large (max 5MB)" };
+  try {
+    const workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
+    // Prefer the template's own sheet, so a reordered workbook still reads the right tab.
+    const name = workbook.SheetNames.find((n) => n.trim().toLowerCase() === TEMPLATE_SHEET.toLowerCase()) ?? workbook.SheetNames[0];
+    const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, raw: true, defval: null }) as unknown[][];
+    return { matrix, error: null };
+  } catch {
+    return { matrix: null, error: "Couldn't read this file. Make sure it's an Excel (.xlsx) or CSV file." };
+  }
+}
+
+type PlannedImport = PriceListImportPreview & { writes: MergedRange[] };
+
+async function planImport(formData: FormData, username: string): Promise<Result<PlannedImport>> {
+  const { matrix, error: readError } = await readSheet(formData);
+  if (!matrix) return { data: null, error: readError };
+
+  const parsed = parsePriceListMatrix(matrix);
+  if (!parsed.headerFound) {
+    return { data: null, error: 'Couldn\'t find a "SKU" column header. Use the template from "Download template".' };
+  }
+  if (parsed.rows.length === 0 && parsed.errors.length === 0) {
+    return { data: null, error: "The file has no SKU rows under the header." };
+  }
+
+  const stored = await loadStoredRanges(parsed.rows.map((r) => r.sku));
+  if (stored.error) return { data: null, error: stored.error };
+
+  const now = new Date().toISOString();
+  const errors = [...parsed.errors];
+  const rows: PriceSheetRow[] = [];
+  const writes: MergedRange[] = [];
+  let added = 0;
+  let updated = 0;
+  let unchanged = 0;
+  for (const row of parsed.rows) {
+    const existing = stored.data.get(row.sku);
+    const { merged, changed, error } = mergeRow(row, existing, username, now);
+    if (error) {
+      errors.push({ line: row.line, sku: row.sku, message: error });
+      continue;
+    }
+    rows.push(row);
+    if (!existing) added++;
+    else if (changed) updated++;
+    else unchanged++;
+    if (changed) writes.push(merged);
+  }
+  errors.sort((a, b) => a.line - b.line);
+
+  return {
+    data: { rows, errors, warnings: parsed.warnings, columns: parsed.columns, added, updated, unchanged, writes },
+    error: null,
+  };
+}
+
+/** Reads an uploaded sheet and reports what importing it would do. Writes nothing. */
+export async function previewPriceListImport(formData: FormData): Promise<Result<PriceListImportPreview>> {
+  const { session, error } = await requirePageAccess();
+  if (error) return { data: null, error };
+  const denied = await requireItemEdit("marketOps", "price-list");
+  if (denied) return { data: null, error: denied };
+
+  const res = await planImport(formData, session!.username);
+  if (!res.data) return { data: null, error: res.error };
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { writes, ...preview } = res.data;
+  return { data: preview, error: null };
+}
+
+/**
+ * Imports the same file the preview read. Re-parses it rather than trusting rows from the
+ * browser, so the server's validation is the one that counts. Upserts by SKU, never deletes; a
+ * blank cell keeps the stored value and "clear" empties it.
+ */
+export async function importPriceList(formData: FormData): Promise<Result<{ written: number; skipped: number }>> {
+  const { session, error } = await requirePageAccess();
+  if (error) return { data: null, error };
+  const denied = await requireItemEdit("marketOps", "price-list");
+  if (denied) return { data: null, error: denied };
+
+  const res = await planImport(formData, session!.username);
+  if (!res.data) return { data: null, error: res.error };
+  const { writes, errors } = res.data;
+
+  const service = createServiceClient();
+  const now = new Date().toISOString();
+  for (let i = 0; i < writes.length; i += 500) {
+    const chunk = writes.slice(i, i + 500).map((w) => ({ ...w, updated_at: now }));
+    const { error: writeError } = await service.from("sku_price_ranges").upsert(chunk, { onConflict: "sku" });
+    if (writeError) {
+      return { data: null, error: `Stopped after ${i} rows: ${writeError.message}` };
+    }
+  }
+  return { data: { written: writes.length, skipped: errors.length }, error: null };
+}
+
+export type NewSkuInput = { sku: string } & Partial<Record<ImportField, string>>;
+
+/** Adds one SKU to the price list. Refuses a SKU that already has a range row (edit that row instead). */
+export async function addPriceListSku(input: NewSkuInput): Promise<Result<{ sku: string }>> {
+  const { session, error } = await requirePageAccess();
+  if (error) return { data: null, error };
+  const denied = await requireItemEdit("marketOps", "price-list");
+  if (denied) return { data: null, error: denied };
+
+  const sku = (input.sku ?? "").trim();
+  if (!sku) return { data: null, error: "SKU is required" };
+  if (sku.length > 80) return { data: null, error: "SKU is too long" };
+
+  const parsed = parseRowCells(0, sku, input);
+  if ("error" in parsed) return { data: null, error: parsed.error };
+
+  const stored = await loadStoredRanges([sku]);
+  if (stored.error) return { data: null, error: stored.error };
+  if (stored.data.has(sku)) {
+    return { data: null, error: `${sku} is already on the price list. Open its row to edit the range.` };
+  }
+
+  const { merged, error: orderError } = mergeRow(parsed.row, undefined, session!.username, new Date().toISOString());
+  if (orderError) return { data: null, error: "Prices must go Low ≤ Ideal ≤ High" };
+
+  const { error: writeError } = await createServiceClient()
+    .from("sku_price_ranges")
+    .insert({ ...merged, updated_at: new Date().toISOString() });
+  if (writeError) {
+    if (writeError.code === "23505") return { data: null, error: `${sku} is already on the price list` };
+    return { data: null, error: writeError.message };
+  }
+  return { data: { sku }, error: null };
 }

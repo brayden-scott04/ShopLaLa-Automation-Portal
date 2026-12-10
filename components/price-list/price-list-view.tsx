@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Pencil, Search, TrendingDown, TrendingUp, X } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Check, ChevronDown, Plus, Upload, ChevronRight, Pencil, Search, TrendingDown, TrendingUp, X } from "lucide-react";
 import { useCanEdit } from "@/components/item-access";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,6 +11,7 @@ import {
   breakEven,
   fixedCost,
   pct,
+  PRICE_TREND_DAYS,
   priceStatus,
   profitAt,
   STATUS_META,
@@ -22,6 +23,13 @@ import {
 } from "@/lib/price-list";
 import { PriceScale } from "./price-scale";
 import { PriceListDetail } from "./price-list-detail";
+import {
+  AddSkuDialog,
+  DownloadTemplateLink,
+  ImportPriceListSheet,
+  primaryBtn,
+  secondaryBtn,
+} from "./price-list-import";
 
 const inputClass =
   "rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -95,6 +103,12 @@ export function PriceListView({
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string | null>(initialSku);
   const scrolledTo = useRef(false);
+  const canEdit = useCanEdit();
+  const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Row to scroll to once the next reload lands (a SKU just added). */
+  const scrollTarget = useRef<string | null>(null);
 
   const apply = useCallback((res: Awaited<ReturnType<typeof getPriceList>>) => {
     if (res.error) setError(res.error);
@@ -117,6 +131,25 @@ export function PriceListView({
     scrolledTo.current = true;
     document.getElementById(`price-row-${initialSku}`)?.scrollIntoView({ block: "center" });
   }, [data, initialSku]);
+
+  useEffect(() => {
+    const sku = scrollTarget.current;
+    if (!data || !sku) return;
+    scrollTarget.current = null;
+    document.getElementById(`price-row-${sku}`)?.scrollIntoView({ block: "center" });
+  }, [data]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  /** Listed SKUs with no range yet: the likeliest ones someone opens "Add SKU" for. */
+  const unpricedSkus = useMemo(
+    () => (data ? data.rows.filter((r) => r.low === null && r.ideal === null && r.high === null).map((r) => r.sku) : []),
+    [data]
+  );
 
   const computed = useMemo(() => (data ? data.rows.map(compute) : []), [data]);
 
@@ -160,6 +193,21 @@ export function PriceListView({
 
   return (
     <div className="space-y-4 p-6 md:p-8">
+      {canEdit && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {notice && <p className="mr-auto text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
+          <DownloadTemplateLink />
+          <button type="button" onClick={() => setImportOpen(true)} className={secondaryBtn}>
+            <Upload className="size-4" />
+            Import from Excel
+          </button>
+          <button type="button" onClick={() => setAddOpen(true)} className={primaryBtn}>
+            <Plus className="size-4" />
+            Add SKU
+          </button>
+        </div>
+      )}
+
       {/* Status filters double as the summary. */}
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
@@ -276,7 +324,10 @@ export function PriceListView({
                               )}
                             </div>
                           </td>
-                          <td className="py-2.5 pr-4 text-right font-semibold tabular-nums">{usd(r.currentPrice)}</td>
+                          <td className="py-2.5 pr-4 text-right tabular-nums">
+                            <div className="font-semibold">{usd(r.currentPrice)}</div>
+                            <PriceTrend now={r.currentPrice} then={r.trendFromPrice} since={data.trendDate} />
+                          </td>
                           <td className="py-2.5 pr-4">
                             <PriceScale low={r.low} ideal={r.ideal} high={r.high} current={r.currentPrice} status={c.status} />
                           </td>
@@ -346,6 +397,35 @@ export function PriceListView({
         <p className="text-xs text-muted-foreground">
           Showing {visible.length} of {data.rows.length} SKUs. Click a row for profit details, editing and price plans.
         </p>
+      )}
+      {canEdit && (
+        <>
+          <AddSkuDialog
+            open={addOpen}
+            onOpenChange={setAddOpen}
+            suggestions={unpricedSkus}
+            onAdded={(sku) => {
+              setNotice(`Added ${sku}`);
+              setFilter("all");
+              setFactory("");
+              setQuery("");
+              setExpanded(sku);
+              scrollTarget.current = sku;
+              load();
+            }}
+          />
+          <ImportPriceListSheet
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            onImported={({ written, skipped }) => {
+              setNotice(
+                `Imported ${written} SKU${written === 1 ? "" : "s"}` +
+                  (skipped ? `, ${skipped} row${skipped === 1 ? "" : "s"} skipped` : "")
+              );
+              load();
+            }}
+          />
+        </>
       )}
     </div>
   );
@@ -429,5 +509,31 @@ function ExchangeRateControl({ rate, onSaved }: { rate: ExchangeRate; onSaved: (
       </button>
       {error && <span className="w-full text-destructive">{error}</span>}
     </form>
+  );
+}
+
+/** "+$2.00 30d" under the current price: the move since the snapshot ~PRICE_TREND_DAYS ago. */
+function PriceTrend({ now, then, since }: { now: number | null; then: number | null; since: string | null }) {
+  if (now === null || then === null || !since) return null;
+  const diff = now - then;
+  const title = `Since ${new Date(`${since}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}: ${usd(then)} → ${usd(now)}`;
+  if (Math.abs(diff) < 0.005) {
+    return (
+      <div className="text-xs text-muted-foreground" title={title}>
+        no change {PRICE_TREND_DAYS}d
+      </div>
+    );
+  }
+  return (
+    <div
+      title={title}
+      className={cn(
+        "inline-flex items-center gap-0.5 text-xs",
+        diff > 0 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"
+      )}
+    >
+      {diff > 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
+      {usd(Math.abs(diff))} {PRICE_TREND_DAYS}d
+    </div>
   );
 }

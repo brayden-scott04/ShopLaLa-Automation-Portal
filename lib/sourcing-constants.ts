@@ -1,109 +1,137 @@
-// Shared types, labels, validation and the "complete sourcing" check for Supply Chain → Sourcing.
-// A plain module (not "use server") so both the client view and lib/actions/sourcing.ts import it.
+// Shared types, field lists and helpers for Supply Chain → Sourcing (the "新品寻源" prototype).
+// A plain module (not "use server") so the client view, the workbook parser and
+// lib/actions/sourcing.ts can all import it. UI labels live in lib/i18n (sourcing.*), keyed by the
+// field / status keys below.
 
 export type SourcingStage = "pending" | "found" | "history";
 
-export const STAGE_LABELS: Record<SourcingStage, string> = {
-  pending: "To source",
-  found: "Sourced",
-  history: "History",
+/** The two views: 新品 (pending + found, found ones get a badge) and 历史记录. */
+export type SourcingView = "active" | "history";
+
+export const QUOTE_STATUSES = [
+  "to_confirm",
+  "inquiry",
+  "awaiting_sample",
+  "sample_sent",
+  "sample_dispatched",
+  "sample_received",
+  "sample_approved",
+  "ready_to_order",
+  "ordered",
+] as const;
+export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
+
+/**
+ * The prototype's Chinese wording per status. The quote template's 样品状态 column is free text, so
+ * an import maps these back to keys (see statusFromText); anything else is kept exactly as typed.
+ */
+export const QUOTE_STATUS_ZH: Record<QuoteStatus, string> = {
+  to_confirm: "待确认",
+  inquiry: "询价",
+  awaiting_sample: "待寄样",
+  sample_sent: "已寄样",
+  sample_dispatched: "已发样品",
+  sample_received: "已收样",
+  sample_approved: "样品确认",
+  ready_to_order: "准备下订单",
+  ordered: "已下订单",
 };
 
-export const STAGE_DESCRIPTIONS: Record<SourcingStage, string> = {
-  pending: "Review requests, start sourcing and add supplier details",
-  found: "Requests with sourcing complete. Open one to see its suppliers and quotes",
-  history: "Archived requests. Edit one to move it back",
-};
-
-export type SourcingProgress = "not_started" | "sourcing" | "found" | "archived";
-
-export const PROGRESS_LABELS: Record<SourcingProgress, string> = {
-  not_started: "Not started",
-  sourcing: "Sourcing",
-  found: "Found",
-  archived: "Archived",
-};
-
-/** Progress is derived, never stored: it follows the stage and whether any supplier was added. */
-export function progressOf(stage: SourcingStage, supplierCount: number): SourcingProgress {
-  if (stage === "found") return "found";
-  if (stage === "history") return "archived";
-  return supplierCount > 0 ? "sourcing" : "not_started";
+export function isQuoteStatus(value: string): value is QuoteStatus {
+  return (QUOTE_STATUSES as readonly string[]).includes(value);
 }
 
-export const QUOTE_STATUSES = ["inquiry", "sample_sent", "ready_to_order", "ordered"] as const;
-export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
-export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
-  inquiry: "Inquiry",
-  sample_sent: "Sample sent",
-  ready_to_order: "Ready to order",
-  ordered: "Ordered",
-};
+export function statusFromText(text: string): string {
+  const value = text.trim();
+  if (!value) return "to_confirm";
+  if (isQuoteStatus(value)) return value;
+  const key = (Object.keys(QUOTE_STATUS_ZH) as QuoteStatus[]).find((k) => QUOTE_STATUS_ZH[k] === value);
+  return key ?? value.slice(0, 40);
+}
 
-export const PACK_STRUCTURES = ["inner_outer", "single"] as const;
-export type PackStructure = (typeof PACK_STRUCTURES)[number];
-export const PACK_STRUCTURE_LABELS: Record<PackStructure, string> = {
-  inner_outer: "Inner + outer carton",
-  single: "Single box",
-};
+// ── Suppliers (工厂) ─────────────────────────────────────────────────────────
+
+/** camelCase field → DB column. Order = the prototype's three groups of four. */
+export const SUPPLIER_FIELD_COLUMNS = {
+  company: "company",
+  address: "address",
+  companyType: "company_type",
+  amazonExperience: "amazon_experience",
+  productLink: "product_link",
+  shopUrl: "shop_url",
+  packaging: "packaging",
+  note: "note",
+  sampleFee: "sample_fee",
+  sampleTime: "sample_time",
+  leadTime: "lead_time",
+  labeling: "labeling",
+} as const;
+export type SupplierField = keyof typeof SUPPLIER_FIELD_COLUMNS;
+
+export const SUPPLIER_GROUPS: { key: "company" | "product" | "delivery"; fields: SupplierField[] }[] = [
+  { key: "company", fields: ["company", "address", "companyType", "amazonExperience"] },
+  { key: "product", fields: ["productLink", "shopUrl", "packaging", "note"] },
+  { key: "delivery", fields: ["sampleFee", "sampleTime", "leadTime", "labeling"] },
+];
+
+export type SupplierFields = Record<SupplierField, string>;
+
+export interface SourcingSupplier extends SupplierFields {
+  id: string;
+  name: string;
+  /** 工厂原表资料: free text carried over from a legacy-format sheet. Read-only. */
+  overview: string;
+  quotes: SourcingQuote[];
+}
+
+// ── Quotes (报价) ────────────────────────────────────────────────────────────
+
+/** camelCase field → DB column, in the quote table's column order (photo comes first, separately). */
+export const QUOTE_FIELD_COLUMNS = {
+  color: "color",
+  config: "accessories",
+  size: "size",
+  price: "price",
+  setQty: "set_qty",
+  innerSize: "inner_size",
+  innerWeight: "inner_weight",
+  outerSize: "outer_size",
+  cartonQty: "carton_qty",
+  cartonWeight: "carton_weight",
+  status: "status",
+  material: "material",
+  moq: "moq",
+  remarks: "remarks",
+} as const;
+export type QuoteField = keyof typeof QUOTE_FIELD_COLUMNS;
+export const QUOTE_FIELDS = Object.keys(QUOTE_FIELD_COLUMNS) as QuoteField[];
+
+/** Columns whose merged Excel cells are shown as one tall cell. */
+export type MergeKey = "image" | "color" | "config";
+
+export type QuoteFields = Record<QuoteField, string>;
+
+export interface SourcingQuote extends QuoteFields {
+  id: string;
+  imageId: string | null;
+  /** A photo given as a web link in the Excel instead of an embedded picture. */
+  imageUrl: string;
+  merged: Partial<Record<MergeKey, string>> | null;
+}
+
+export function emptyQuoteFields(): QuoteFields {
+  return Object.fromEntries(QUOTE_FIELDS.map((f) => [f, f === "status" ? "to_confirm" : ""])) as QuoteFields;
+}
+
+export function emptySupplierFields(): SupplierFields {
+  return Object.fromEntries(Object.keys(SUPPLIER_FIELD_COLUMNS).map((f) => [f, ""])) as SupplierFields;
+}
+
+// ── Products (新品) ──────────────────────────────────────────────────────────
 
 export interface SourcingRef {
   url: string;
   note: string;
-}
-
-export interface QuotePack {
-  /** Pieces per set, as a positive-integer string ("2" = 2-pack). */
-  qty: string;
-  price: string;
-  costTerms: string;
-  structure: PackStructure;
-  inner: string;
-  outer: string;
-  perCarton: string;
-  weight: string;
-}
-
-export interface QuoteSize {
-  name: string;
-  dimensions: string;
-  packs: QuotePack[];
-}
-
-export interface SourcingQuote {
-  id: string;
-  imageId: string | null;
-  style: string;
-  color: string;
-  material: string;
-  accessories: string;
-  moq: string;
-  packaging: string;
-  remarks: string;
-  productLink: string;
-  status: QuoteStatus;
-  sizes: QuoteSize[];
-}
-
-export interface SourcingSupplier {
-  id: string;
-  name: string;
-  finder: string;
-  finderLocked: boolean;
-  driveUrl: string;
-  company: string;
-  contact: string;
-  phone: string;
-  address: string;
-  companyType: string;
-  amazonExperience: string;
-  shopUrl: string;
-  sampleFee: string;
-  sampleTime: string;
-  leadTime: string;
-  labeling: string;
-  customization: string;
-  quotes: SourcingQuote[];
 }
 
 export interface SourcingFileRef {
@@ -121,7 +149,11 @@ export interface SourcingProductSummary {
   stage: SourcingStage;
   referenceImage: SourcingFileRef | null;
   workbook: SourcingFileRef | null;
+  /** Set once an Excel import succeeded; restoring from History then goes back to "found". */
+  importedAt: string | null;
   supplierCount: number;
+  /** First quote photo, used as the row thumbnail when there is no reference image. */
+  thumbnailId: string | null;
   createdAt: string;
   createdBy: string | null;
 }
@@ -130,62 +162,41 @@ export interface SourcingProduct extends SourcingProductSummary {
   suppliers: SourcingSupplier[];
 }
 
-// ── Editable fields (server actions reject any other key) ────────────────────
-
-/** camelCase field → DB column, for per-field supplier saves. */
-export const SUPPLIER_FIELD_COLUMNS = {
-  finder: "finder",
-  driveUrl: "drive_url",
-  company: "company",
-  contact: "contact",
-  phone: "phone",
-  address: "address",
-  companyType: "company_type",
-  amazonExperience: "amazon_experience",
-  shopUrl: "shop_url",
-  sampleFee: "sample_fee",
-  sampleTime: "sample_time",
-  leadTime: "lead_time",
-  labeling: "labeling",
-  customization: "customization",
-} as const;
-export type SupplierField = keyof typeof SUPPLIER_FIELD_COLUMNS;
-
-export const QUOTE_FIELD_COLUMNS = {
-  style: "style",
-  color: "color",
-  material: "material",
-  accessories: "accessories",
-  moq: "moq",
-  packaging: "packaging",
-  remarks: "remarks",
-  productLink: "product_link",
-  status: "status",
-} as const;
-export type QuoteField = keyof typeof QUOTE_FIELD_COLUMNS;
+// ── Limits ───────────────────────────────────────────────────────────────────
 
 export const TEXT_MAX = 2000;
 export const NAME_MAX = 120;
 export const MAX_REFS = 20;
-export const MAX_SIZES = 30;
-export const MAX_PACKS = 20;
-export const SIZE_TEXT_MAX = 200;
-/** Vercel's request body limit is ~4.5 MB, so uploads stop at 4 MB. */
+export const MAX_IMPORT_SUPPLIERS = 60;
+export const MAX_IMPORT_QUOTES = 1500;
+/** Vercel's request body limit is ~4.5 MB, so each uploaded file stops at 4 MB. */
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
+/** The workbook itself is parsed in the browser, so it may be larger than one upload. */
+export const MAX_WORKBOOK_BYTES = 18 * 1024 * 1024;
 
 export const FILE_KINDS = ["reference_image", "workbook", "quote_image"] as const;
 export type SourcingFileKind = (typeof FILE_KINDS)[number];
 
 export function isWorkbookName(name: string): boolean {
-  return /\.xlsx?$/i.test(name);
+  return /\.xlsx$/i.test(name);
 }
 
-// ── Parsing & sanitising ─────────────────────────────────────────────────────
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+/** Blank or a "nothing here" placeholder (—, /, 无, 待确认, N/A…), as in the prototype. */
+export function isMissing(value: string | null | undefined): boolean {
+  return !value || /^(?:[-—/／]|无|待确认|待定|不适用|N\/A)$/i.test(value.trim());
+}
+
+/** Compares names/sizes ignoring width, spacing and case. */
+export function compareKey(value: string | null | undefined): string {
+  return (value ?? "").normalize("NFKC").replace(/\s/g, "").toLowerCase();
+}
 
 /** One reference per line: "<url> <optional note…>". */
 export function parseRefs(text: string): SourcingRef[] {
   return text
-    .split("\n")
+    .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
@@ -206,7 +217,7 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
-function str(value: unknown, max = SIZE_TEXT_MAX): string {
+function str(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
@@ -218,92 +229,43 @@ export function sanitizeRefs(input: unknown): SourcingRef[] {
     .slice(0, MAX_REFS);
 }
 
-/** Server-side guard for the sizes jsonb. Drops anything malformed rather than failing the save. */
-export function sanitizeSizes(input: unknown): QuoteSize[] {
-  if (!Array.isArray(input)) return [];
-  const seen = new Set<string>();
-  const sizes: QuoteSize[] = [];
-  for (const raw of input.slice(0, MAX_SIZES)) {
-    const name = str(raw?.name, 40);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    const qtys = new Set<string>();
-    const packs: QuotePack[] = [];
-    for (const p of Array.isArray(raw?.packs) ? raw.packs.slice(0, MAX_PACKS) : []) {
-      const qty = String(p?.qty ?? "").trim();
-      if (!/^[1-9]\d{0,4}$/.test(qty) || qtys.has(qty)) continue;
-      qtys.add(qty);
-      packs.push({
-        qty,
-        price: str(p?.price),
-        costTerms: str(p?.costTerms),
-        structure: p?.structure === "single" ? "single" : "inner_outer",
-        inner: str(p?.inner),
-        outer: str(p?.outer),
-        perCarton: str(p?.perCarton),
-        weight: str(p?.weight),
-      });
-    }
-    sizes.push({ name, dimensions: str(raw?.dimensions), packs });
+export function sanitizeQuoteFields(input: unknown): QuoteFields {
+  const raw = (input ?? {}) as Record<string, unknown>;
+  const out = emptyQuoteFields();
+  for (const f of QUOTE_FIELDS) out[f] = str(raw[f], f === "remarks" || f === "material" ? TEXT_MAX : 500);
+  out.status = statusFromText(out.status);
+  return out;
+}
+
+export function sanitizeSupplierFields(input: unknown): SupplierFields {
+  const raw = (input ?? {}) as Record<string, unknown>;
+  const out = emptySupplierFields();
+  for (const f of Object.keys(out) as SupplierField[]) out[f] = str(raw[f], TEXT_MAX);
+  return out;
+}
+
+export function sanitizeMerged(input: unknown): SourcingQuote["merged"] {
+  if (!input || typeof input !== "object") return null;
+  const out: Partial<Record<MergeKey, string>> = {};
+  for (const k of ["image", "color", "config"] as const) {
+    const v = (input as Record<string, unknown>)[k];
+    if (typeof v === "string" && /^[A-C]\d{1,6}$/.test(v)) out[k] = v;
   }
-  return sizes;
-}
-
-export function emptyPack(qty: string): QuotePack {
-  return { qty, price: "", costTerms: "", structure: "inner_outer", inner: "", outer: "", perCarton: "", weight: "" };
-}
-
-/** "20" → "¥20", "20/set" → "¥20/set"; anything else is shown as typed. */
-export function displayPrice(value: string): string {
-  const text = value.trim();
-  const m = text.match(/^[￥¥]?\s*(\d[\d,.]*)\s*(?:[￥¥元])?\s*((?:[/／]\s*\S+)?)$/);
-  return m ? `¥${m[1]}${m[2]}` : text;
-}
-
-// ── "Complete sourcing" check ────────────────────────────────────────────────
-
-const present = (v: unknown) => String(v ?? "").trim().length > 0;
-
-export function quoteGaps(q: SourcingQuote): string[] {
-  const gaps: string[] = [];
-  if (!q.imageId) gaps.push("photo");
-  if (q.sizes.length === 0) gaps.push("size");
-  if (!q.sizes.some((s) => s.packs.some((p) => present(p.price)))) gaps.push("price");
-  if (!present(q.moq)) gaps.push("MOQ");
-  return gaps;
+  return Object.keys(out).length ? out : null;
 }
 
 /**
- * What still blocks "Complete sourcing". Empty = ready. Rule (same as the prototype): the
- * request itself is filled in, and at least one supplier has a finder, a company name and one
- * fully filled quote (photo, a size, a price, MOQ).
+ * Quote lines for the table. Manually entered quotes are grouped by (size, colour) so lines that
+ * share both sit together with one shared size/colour cell, like the prototype's comparison view.
+ * Imported quotes keep the Excel's order and use its merged cells instead.
  */
-export function completionIssues(p: SourcingProduct): string[] {
-  const issues: string[] = [];
-  if (!present(p.name)) issues.push("Product name");
-  if (!present(p.description)) issues.push("Requirements");
-  if (!p.refs.some((r) => present(r.url)) && !p.referenceImage) {
-    issues.push("A reference link or reference image (add one from Edit)");
-  }
-  const ready = p.suppliers.some(
-    (s) => present(s.finder) && present(s.company) && s.quotes.some((q) => quoteGaps(q).length === 0)
-  );
-  if (ready) return issues;
-  if (!p.suppliers.length) {
-    issues.push("Add at least one supplier");
-    return issues;
-  }
-  p.suppliers.forEach((s, i) => {
-    const gaps: string[] = [];
-    if (!present(s.finder)) gaps.push("finder");
-    if (!present(s.company)) gaps.push("company name");
-    if (!s.quotes.length) gaps.push("add at least one quote");
-    else
-      s.quotes.forEach((q, j) => {
-        const missing = quoteGaps(q);
-        if (missing.length) gaps.push(`quote ${j + 1} is missing ${missing.join(", ")}`);
-      });
-    if (gaps.length) issues.push(`${s.name || `Supplier ${i + 1}`}: ${gaps.join("; ")}`);
+export function comparisonGroups(quotes: SourcingQuote[]): SourcingQuote[][] {
+  const groups = new Map<string | number, SourcingQuote[]>();
+  quotes.forEach((q, i) => {
+    const size = compareKey(q.size);
+    const color = compareKey(q.color);
+    const key = isMissing(size) || isMissing(color) ? i : JSON.stringify([size, color]);
+    groups.set(key, [...(groups.get(key) ?? []), q]);
   });
-  return issues;
+  return [...groups.values()];
 }

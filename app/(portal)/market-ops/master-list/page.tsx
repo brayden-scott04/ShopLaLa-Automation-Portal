@@ -70,6 +70,7 @@ import { getPriceForSku } from "@/lib/actions/product-prices";
 import { formatRmb } from "@/lib/product-prices";
 import type { MarketplaceCode, SkuDetail } from "@/lib/amazon/sp-api";
 import { MARKETPLACES, marketplacesByRegion, formatMoney } from "@/lib/amazon/marketplaces";
+import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
 import {
   SKU_REGIONS,
   SKU_REGION_LABELS,
@@ -258,6 +259,7 @@ export default function MasterListPage() {
               <button onClick={() => setPullOpen(true)} className={secondaryBtn}>
                 Pull from Amazon
               </button>
+              <DownloadTemplateButton kind="master-list" buttonClass={secondaryBtn} />
               <button onClick={() => setImportOpen(true)} className={secondaryBtn}>
                 Import from Excel
               </button>
@@ -694,6 +696,12 @@ function ImportSkusSheet({
               />
               {isPending && <p className="text-xs text-muted-foreground">Analyzing with Claude…</p>}
             </div>
+          )}
+          {!extractedSkus && (
+            <TemplateHint kind="master-list">
+              Any sheet with a SKU column works. Starting from scratch? Download the template: it has the column, a guide
+              and an example beside the table.
+            </TemplateHint>
           )}
 
           {error && (

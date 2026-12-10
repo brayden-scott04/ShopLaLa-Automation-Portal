@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { TemplateHint } from "@/components/download-template-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { bulkImportListingNotes, type BulkNotesResult } from "@/lib/actions/listing-score";
 import { BULK_NOTE_COLUMNS } from "@/lib/listing-score";
@@ -149,6 +150,10 @@ export function BulkNotesDialog({
                   />
                 </label>
               )}
+              <TemplateHint kind="listing-notes">
+                Need a file to start from? Download the template (the columns, a guide to each and an example), or use the
+                page&apos;s Export, which already has these columns.
+              </TemplateHint>
               {error && <p className="text-sm text-destructive">{error}</p>}
             </>
           )}

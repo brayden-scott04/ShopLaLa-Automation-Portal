@@ -62,6 +62,7 @@ import {
   cancelAcosManualTopUp,
   type AcosManualTopUp,
 } from "@/lib/actions/ppc-acos-manual-topups";
+import { TemplateHint } from "@/components/download-template-button";
 import { analyzeScheduleImport, type DetectedSheet } from "@/lib/actions/ppc-ai-import";
 import { useCanEdit } from "@/components/item-access";
 import {
@@ -92,6 +93,7 @@ import {
   shiftDateSgt,
   todaySgt,
 } from "@/lib/ppc-daily-cap-constants";
+import { dayShiftLabel, sgtSlotToLocal } from "@/lib/ppc-marketplace-time";
 
 const chartConfig = {
   runningTotal: { label: "Cumulative cap ($)", color: "var(--color-chart-1)" },
@@ -125,6 +127,68 @@ function statusBadgeClass(status: ManualTopUp["status"] | AcosManualTopUp["statu
 
 function isManualTopUpFuture(t: Pick<ManualTopUp, "target_date" | "slot_time">): boolean {
   return t.target_date > todaySgt() || (t.target_date === todaySgt() && t.slot_time > currentSlotSgt());
+}
+
+/** Short zone name for a marketplace today ("PST", "CET"), or null if unknown. */
+function localZoneAbbr(countryCode: string): string | null {
+  return sgtSlotToLocal(countryCode, "12:00", todaySgt())?.abbr ?? null;
+}
+
+/**
+ * The marketplace-local time of an SGT slot, e.g. "23:40 PST −1d". Every slot
+ * on this page is SGT; this sits beside it so staff see the marketplace's own
+ * clock too. `withZone` adds the zone name (off inside grids, whose column
+ * header already carries it).
+ */
+function LocalSlot({
+  countryCode,
+  slot,
+  date,
+  withZone = true,
+}: {
+  countryCode: string;
+  slot: string;
+  date?: string;
+  withZone?: boolean;
+}) {
+  const local = sgtSlotToLocal(countryCode, slot, date ?? todaySgt());
+  if (!local) return null;
+  const shift = dayShiftLabel(local.dayShift);
+  return (
+    <span className="whitespace-nowrap">
+      {local.time}
+      {withZone && ` ${local.abbr}`}
+      {shift && <span className="ml-1 text-[10px] opacity-70">{shift}</span>}
+    </span>
+  );
+}
+
+/** Live "now" in SGT and the marketplace's zone, refreshed every 30s. */
+function MarketplaceClock({ countryCode }: { countryCode: string }) {
+  const [now, setNow] = useState<{ slot: string; date: string } | null>(null);
+  useEffect(() => {
+    const tick = () => {
+      const sgt = new Date(Date.now() + 8 * 60 * 60 * 1000);
+      setNow({ slot: sgt.toISOString().slice(11, 16), date: sgt.toISOString().slice(0, 10) });
+    };
+    tick();
+    const id = setInterval(tick, 30_000);
+    return () => clearInterval(id);
+  }, []);
+  if (!now) return null;
+  const local = sgtSlotToLocal(countryCode, now.slot, now.date);
+  return (
+    <span className="text-xs text-muted-foreground">
+      Now: <span className="font-mono text-foreground">{now.slot}</span> SGT
+      {local && (
+        <>
+          {" · "}
+          <span className="font-mono text-foreground">{local.time}</span> {local.abbr}
+          {local.dayShift !== 0 && <span className="ml-1 opacity-70">({dayShiftLabel(local.dayShift)})</span>}
+        </>
+      )}
+    </span>
+  );
 }
 
 export default function PpcTopUpPage() {
@@ -344,6 +408,7 @@ export default function PpcTopUpPage() {
                 {country.enabled ? "Enabled" : "Disabled"}
               </label>
             )}
+            {country && <MarketplaceClock countryCode={country.country_code} />}
           </div>
         )}
 
@@ -419,11 +484,15 @@ export default function PpcTopUpPage() {
                           className="rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
                           title="Amazon reset time"
                         >
-                          {CANONICAL_SLOTS.map((slot) => (
-                            <option key={slot} value={slot}>
-                              Reset {slot}
-                            </option>
-                          ))}
+                          {CANONICAL_SLOTS.map((slot) => {
+                            const local = sgtSlotToLocal(country.country_code, slot, todaySgt());
+                            return (
+                              <option key={slot} value={slot}>
+                                Reset {slot} SGT
+                                {local ? ` (${local.time} ${local.abbr})` : ""}
+                              </option>
+                            );
+                          })}
                         </select>
                       </CardAction>
                     </CardHeader>
@@ -434,8 +503,13 @@ export default function PpcTopUpPage() {
                           <thead className="sticky top-0 bg-muted/80 backdrop-blur">
                             <tr className="border-b border-border">
                               <th className="px-3 py-2 text-left font-medium text-muted-foreground">
-                                Slot
+                                Slot (SGT)
                               </th>
+                              {localZoneAbbr(country.country_code) && (
+                                <th className="px-3 py-2 text-left font-medium text-muted-foreground">
+                                  {country.country_code} ({localZoneAbbr(country.country_code)})
+                                </th>
+                              )}
                               <th className="px-3 py-2 text-left font-medium text-muted-foreground">
                                 Amount ($)
                               </th>
@@ -454,6 +528,11 @@ export default function PpcTopUpPage() {
                                   <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
                                     {slot}
                                   </td>
+                                  {localZoneAbbr(country.country_code) && (
+                                    <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
+                                      <LocalSlot countryCode={country.country_code} slot={slot} withZone={false} />
+                                    </td>
+                                  )}
                                   <td className="px-3 py-1.5">
                                     <input
                                       type="number"
@@ -530,6 +609,7 @@ export default function PpcTopUpPage() {
                   open={showAiImport}
                   onOpenChange={setShowAiImport}
                   countries={countries}
+                  templateCountry={selectedCountry}
                   currentAmountsByCountry={allAmounts}
                   onApplied={(countryCodes) => {
                     countryCodes.forEach((cc) => clearCountryDirty(cc));
@@ -783,7 +863,16 @@ function LiveProjectionCard({
                 ←
               </button>
               <span className="min-w-28 rounded-md border border-input bg-background px-2 py-1.5 text-center text-sm">
-                {availableRows[selectedIndex]?.slot} · {availableRows[selectedIndex]?.date}
+                {availableRows[selectedIndex]?.slot} SGT · {availableRows[selectedIndex]?.date}
+                {availableRows[selectedIndex] && (
+                  <span className="ml-1 text-muted-foreground">
+                    (<LocalSlot
+                      countryCode={country.country_code}
+                      slot={availableRows[selectedIndex].slot}
+                      date={availableRows[selectedIndex].date}
+                    />)
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -859,7 +948,10 @@ function LiveProjectionCard({
                   <tr key={t.id} className="border-b border-border last:border-0">
                     <td className="px-3 py-2 text-muted-foreground">{t.target_date}</td>
                     <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                      {t.slot_time}
+                      {t.slot_time} SGT
+                      <div className="opacity-80">
+                        <LocalSlot countryCode={t.country_code} slot={t.slot_time} date={t.target_date} />
+                      </div>
                     </td>
                     <td className="px-3 py-2">${Number(t.amount).toFixed(2)}</td>
                     <td className="px-3 py-2">
@@ -1298,7 +1390,14 @@ function AcosScheduleCard({
             <table className="w-full text-sm">
               <thead className="sticky top-0 z-10 isolate bg-muted">
                 <tr className="border-b border-border">
-                  <th className="px-3 py-2 text-left font-medium text-muted-foreground">Slot</th>
+                  <th className="px-3 py-2 text-left font-medium text-muted-foreground">
+                    Slot (SGT)
+                    {localZoneAbbr(countryCode) && (
+                      <div className="mt-1 text-xs font-normal">
+                        {countryCode} ({localZoneAbbr(countryCode)})
+                      </div>
+                    )}
+                  </th>
                   {ACOS_BANDS.map((band) => {
                     const enabled = bandByKey[band.key]?.enabled ?? false;
                     return (
@@ -1339,7 +1438,12 @@ function AcosScheduleCard({
               <tbody>
                 {HALF_HOUR_SLOTS.map((slot, idx) => (
                   <tr key={slot} className="border-b border-border last:border-0">
-                    <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">{slot}</td>
+                    <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
+                      {slot}
+                      <div className="opacity-80">
+                        <LocalSlot countryCode={countryCode} slot={slot} withZone={false} />
+                      </div>
+                    </td>
                     {ACOS_BANDS.map((band) => {
                       const enabled = bandByKey[band.key]?.enabled ?? false;
                       const rawDirty = dirty[slot]?.[band.key];
@@ -1447,8 +1551,17 @@ function AcosScheduleCard({
                   ←
                 </button>
                 <span className="min-w-28 rounded-md border border-input bg-background px-2 py-1.5 text-center text-sm">
-                  {manualAvailableRows[manualSelectedIndex]?.slot} ·{" "}
+                  {manualAvailableRows[manualSelectedIndex]?.slot} SGT ·{" "}
                   {manualAvailableRows[manualSelectedIndex]?.date}
+                  {manualAvailableRows[manualSelectedIndex] && (
+                    <span className="ml-1 text-muted-foreground">
+                      (<LocalSlot
+                        countryCode={countryCode}
+                        slot={manualAvailableRows[manualSelectedIndex].slot}
+                        date={manualAvailableRows[manualSelectedIndex].date}
+                      />)
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
@@ -1527,7 +1640,10 @@ function AcosScheduleCard({
                   <tr key={t.id} className="border-b border-border last:border-0">
                     <td className="px-3 py-2 text-muted-foreground">{t.target_date}</td>
                     <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                      {t.slot_time}
+                      {t.slot_time} SGT
+                      <div className="opacity-80">
+                        <LocalSlot countryCode={t.country_code} slot={t.slot_time} date={t.target_date} />
+                      </div>
                     </td>
                     <td className="px-3 py-2 text-muted-foreground">{bandLabel(t.band_key)}</td>
                     <td className="px-3 py-2">${Number(t.amount).toFixed(2)}</td>
@@ -1724,12 +1840,15 @@ function AiImportDialog({
   open,
   onOpenChange,
   countries,
+  templateCountry,
   currentAmountsByCountry,
   onApplied,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   countries: CountryConfig[];
+  /** Marketplace whose card opened this, pre-filled in the downloaded template. */
+  templateCountry: string | null;
   currentAmountsByCountry: Record<string, Record<string, number>>;
   onApplied: (countryCodes: string[]) => void;
 }) {
@@ -1858,6 +1977,12 @@ function AiImportDialog({
               />
               {isPending && <p className="text-xs text-muted-foreground">Analyzing with Claude…</p>}
             </div>
+          )}
+          {!proposedCountries && (
+            <TemplateHint kind="ppc-daily-cap" query={templateCountry ? { country: templateCountry } : undefined}>
+              Any sheet with a time column and a budget column works. Starting from scratch? Download the template: all 144
+              slots are listed{templateCountry ? ` with ${templateCountry} filled in` : ""}, so you only type the budget caps.
+            </TemplateHint>
           )}
 
           {error && (

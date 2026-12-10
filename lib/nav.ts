@@ -4,6 +4,7 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   Clapperboard,
+  ClipboardCheck,
   ClipboardList,
   Factory,
   FileSpreadsheet,
@@ -20,6 +21,7 @@ import {
   Rocket,
   Tag,
   Target,
+  TextSearch,
   TrendingUp,
   Truck,
   Wallet,
@@ -144,6 +146,13 @@ export const sourcing = defineNavItem({
   section: "supplyChain",
 });
 
+export const launchChecklist = defineNavItem({
+  name: "Launch Checklist",
+  description: "Every new SKU's supply chain steps, from first entry to arrival at Amazon",
+  icon: ClipboardCheck,
+  section: "supplyChain",
+});
+
 export const orders = defineNavItem({
   name: "Orders",
   description: "Purchase orders placed with suppliers",
@@ -256,6 +265,14 @@ export const trends = defineNavItem({
   subgroup: "automations",
 });
 
+export const searchTerms = defineNavItem({
+  name: "Search Terms",
+  description: "Customer search terms that led to orders in Sponsored Products and Sponsored Brands, with the ones not yet added as keywords",
+  icon: TextSearch,
+  section: "marketOps",
+  subgroup: "automations",
+});
+
 // ── Visual ───────────────────────────────────────────────────────────────────
 export const listingScore = defineNavItem({
   name: "Listing Score",
@@ -314,7 +331,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Supply Chain",
     basePath: BASE_PATHS.supplyChain,
     colorVar: "--nav-supply-chain",
-    items: [partners, sourcing, orders, shipments, supplyChainAutomations],
+    items: [partners, sourcing, launchChecklist, orders, shipments, supplyChainAutomations],
   },
   {
     section: "marketOps",
@@ -335,6 +352,7 @@ export const NAV_GROUPS: NavGroup[] = [
       adsBulkGenerator,
       fbaFeeTracker,
       trends,
+      searchTerms,
     ],
   },
   {
