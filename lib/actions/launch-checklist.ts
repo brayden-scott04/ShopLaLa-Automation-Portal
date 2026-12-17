@@ -362,3 +362,134 @@ export async function setLaunchPhaseNa(productId: string, phase: LaunchPhase, na
     .in("step_key", keys);
   return { error: dbError?.message ?? null };
 }
+
+export type LaunchBulkAction = "done" | "na" | "clear";
+
+export interface LaunchBulkInput {
+  productIds: string[];
+  stepKeys: string[];
+  action: LaunchBulkAction;
+  /** The completion date for "done". */
+  date: string | null;
+  /** false = leave steps that are already done (or N/A) as they are. */
+  overwrite: boolean;
+}
+
+export interface LaunchBulkResult {
+  /** Step rows written or cleared. */
+  changed: number;
+  /** Steps left alone: already finished (without overwrite), or N/A asked of a required step. */
+  skipped: number;
+  /** Box check tasks created for Dobie. */
+  tasksCreated: number;
+}
+
+/** Most SKUs one bulk update may touch. */
+const BULK_MAX_PRODUCTS = 500;
+
+/**
+ * Applies one action to several steps of several SKUs at once (the list's bulk update).
+ * Notes are kept as they are. Like saveLaunchStep, a cleared step with no note is deleted, and
+ * Create box design being newly ticked creates a Task for Dobie's final check, one per SKU.
+ */
+export async function bulkSaveLaunchSteps(input: LaunchBulkInput): Promise<Result<LaunchBulkResult>> {
+  const { session, error } = await requirePageEdit();
+  if (!session) return { data: null, error };
+  const t = await getT();
+
+  const productIds = [...new Set(Array.isArray(input.productIds) ? input.productIds.filter((v) => typeof v === "string") : [])];
+  const stepKeys = [...new Set(Array.isArray(input.stepKeys) ? input.stepKeys.filter(isLaunchStepKey) : [])];
+  if (!productIds.length) return { data: null, error: t("launchChecklist.bulk.noSkus") };
+  if (!stepKeys.length) return { data: null, error: t("launchChecklist.bulk.noSteps") };
+  if (productIds.length > BULK_MAX_PRODUCTS) return { data: null, error: "Forbidden" };
+  if (!["done", "na", "clear"].includes(input.action)) return { data: null, error: "Not found" };
+  const action = input.action;
+  if (action === "done" && !isIsoDate(input.date)) return { data: null, error: t("errors.invalidDate") };
+  const overwrite = Boolean(input.overwrite);
+
+  const db = createServiceClient();
+  const [{ data: products, error: e1 }, { data: existing, error: e2 }] = await Promise.all([
+    db.from("launch_products").select("id, sku").in("id", productIds),
+    db
+      .from("launch_steps")
+      .select("product_id, step_key, done_on, note, not_applicable")
+      .in("product_id", productIds)
+      .in("step_key", stepKeys),
+  ]);
+  if (e1 || e2) return { data: null, error: (e1 ?? e2)!.message };
+  if (!products?.length) return { data: null, error: "Not found" };
+
+  const before = new Map<string, Pick<StepRow, "done_on" | "note" | "not_applicable">>();
+  for (const r of existing ?? []) before.set(`${r.product_id}|${r.step_key}`, r);
+
+  const stamp = { updated_at: now(), updated_by: session.username };
+  const upserts: Record<string, unknown>[] = [];
+  const deletes = new Map<string, LaunchStepKey[]>(); // product id → step keys to delete
+  const newlyBoxed: { id: string; sku: string }[] = [];
+  let skipped = 0;
+
+  for (const p of products) {
+    for (const key of stepKeys) {
+      const prev = before.get(`${p.id}|${key}`);
+      const note = prev?.note ?? "";
+      const finished = Boolean(prev?.done_on || prev?.not_applicable);
+
+      if (action === "clear") {
+        if (!prev || (!prev.done_on && !prev.not_applicable)) {
+          skipped++;
+          continue;
+        }
+        if (note) upserts.push({ product_id: p.id, step_key: key, done_on: null, note, not_applicable: false, ...stamp });
+        else deletes.set(p.id, [...(deletes.get(p.id) ?? []), key]);
+        continue;
+      }
+
+      if (action === "na" && !STEP_BY_KEY.get(key)!.optional) {
+        skipped++;
+        continue;
+      }
+      if (finished && !overwrite) {
+        skipped++;
+        continue;
+      }
+      if (action === "done") {
+        upserts.push({ product_id: p.id, step_key: key, done_on: input.date, note, not_applicable: false, ...stamp });
+        if (key === "boxDesign" && !prev?.done_on) newlyBoxed.push(p);
+      } else {
+        upserts.push({ product_id: p.id, step_key: key, done_on: null, note, not_applicable: true, ...stamp });
+      }
+    }
+  }
+
+  if (upserts.length) {
+    const { error: dbError } = await db.from("launch_steps").upsert(upserts);
+    if (dbError) return { data: null, error: dbError.message };
+  }
+  for (const [productId, keys] of deletes) {
+    const { error: dbError } = await db.from("launch_steps").delete().eq("product_id", productId).in("step_key", keys);
+    if (dbError) return { data: null, error: dbError.message };
+  }
+  const changed = upserts.length + [...deletes.values()].reduce((n, keys) => n + keys.length, 0);
+
+  let tasksCreated = 0;
+  if (newlyBoxed.length) {
+    const { data: dobie } = await db.from("staff").select("username").eq("username", BOX_CHECK_USERNAME).maybeSingle();
+    if (dobie) {
+      for (const p of newlyBoxed) {
+        const task = await createTrackedTask({
+          title: t("launchChecklist.boxCheckTaskTitle", { sku: p.sku }),
+          notes: t("launchChecklist.boxCheckTaskNotes", { sku: p.sku }),
+          date: todaySgt(),
+          dueDate: null,
+          priority: 2,
+          personal: false,
+          assignees: [BOX_CHECK_USERNAME],
+          editors: [BOX_CHECK_USERNAME],
+        });
+        if (task.data) tasksCreated++;
+      }
+    }
+  }
+
+  return { data: { changed, skipped, tasksCreated }, error: null };
+}

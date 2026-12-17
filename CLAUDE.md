@@ -923,6 +923,10 @@ RLS on with **no policies**; service client in `lib/actions/launch-checklist.ts`
   `short_name`, case-insensitive; added to `FACTORY_FIELDS`, no migration). `pic_visual` is free text.
 - **ASIN**: latest US `fba_fee_snapshots` row for the SKU in the last 14 days. Listing status and image (also in
   the sheet) aren't built yet.
+- **Bulk update**: edit-access staff tick SKUs in the list (header box = select all on that tab), then
+  "Update steps" opens `bulk-dialog.tsx` → `bulkSaveLaunchSteps()`: mark the ticked steps done (one date),
+  N/A (optional steps only) or clear, for every selected SKU. Finished steps are skipped unless
+  "also change" is ticked; notes are always kept. Same box-check Task rule, one per SKU.
 - Ticking **Box design created** for the first time creates a Task (via `createTrackedTask`) assigned to
   `BOX_CHECK_USERNAME` (`dobie`) for the final check.
 - **Performance** tab: per-step days per SKU plus averages, supply chain cycle (first entry → ETD) and first
