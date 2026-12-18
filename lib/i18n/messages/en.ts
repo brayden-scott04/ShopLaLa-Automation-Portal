@@ -34,6 +34,7 @@ const en = {
     collapseSidebar: "Collapse sidebar",
     pin: "Pin {name} to top",
     unpin: "Unpin {name}",
+    movePin: "Drag to reorder {name}",
     openMenu: "Open menu",
     navigation: "Navigation",
     groups: {

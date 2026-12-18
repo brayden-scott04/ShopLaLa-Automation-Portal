@@ -34,6 +34,7 @@ const zh: Messages = {
     collapseSidebar: "收起侧边栏",
     pin: "将 {name} 置顶",
     unpin: "取消置顶 {name}",
+    movePin: "拖动调整 {name} 的顺序",
     openMenu: "打开菜单",
     navigation: "导航",
     groups: {

@@ -4,9 +4,27 @@ import { useEffect, useMemo, useSyncExternalStore, type CSSProperties } from "re
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
+  GripVertical,
   LayoutGrid,
   Pin as PinIcon,
   PinOff,
@@ -114,7 +132,7 @@ function useFoldState(
   return [folded, setFolded];
 }
 
-// Pinned pages (hrefs, in pin order) live in localStorage per username, the
+// Pinned pages (hrefs, in the order the user drags them into) live in localStorage per username, the
 // same way as the fold state and the dashboard layout.
 const pinListeners = new Set<() => void>();
 const memoryPins = new Map<string, string>();
@@ -160,7 +178,9 @@ function subscribePins(listener: () => void) {
   };
 }
 
-function usePins(username: string): [string[], (href: string) => void] {
+function usePins(
+  username: string
+): [string[], (href: string) => void, (from: string, to: string) => void] {
   const raw = useSyncExternalStore(subscribePins, () => readPins(username), () => "[]");
   const pins = useMemo(() => parsePins(raw), [raw]);
 
@@ -172,7 +192,17 @@ function usePins(username: string): [string[], (href: string) => void] {
     );
   }
 
-  return [pins, togglePin];
+  // Moves `from` to `to`'s slot. Works on the stored list, so pins hidden by
+  // lost access keep their place relative to the rest.
+  function movePin(from: string, to: string) {
+    const current = parsePins(readPins(username));
+    const fromIndex = current.indexOf(from);
+    const toIndex = current.indexOf(to);
+    if (fromIndex === -1 || toIndex === -1) return;
+    writePins(username, arrayMove(current, fromIndex, toIndex));
+  }
+
+  return [pins, togglePin, movePin];
 }
 
 /** Up to two initials, shown in place of an item when the sidebar is collapsed. */
@@ -373,14 +403,25 @@ function PinnedSection({
   pathname,
   collapsed,
   onUnpin,
+  onMove,
 }: {
   items: (NavItem & { colorVar: string })[];
   pathname: string;
   collapsed: boolean;
   onUnpin: (href: string) => void;
+  onMove: (from: string, to: string) => void;
 }) {
   const t = useT();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
   if (items.length === 0) return null;
+
+  function handleDragEnd({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    onMove(String(active.id), String(over.id));
+  }
 
   if (collapsed) {
     return (
@@ -414,27 +455,82 @@ function PinnedSection({
         </span>
         <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
       </div>
-      <div className="mt-0.5 space-y-px">
-        {items.map((item) => (
-          <div
-            key={item.href}
-            style={{ "--pin": `var(${item.colorVar})` } as CSSProperties}
-            className="group/leaf relative"
-          >
-            <Link
-              href={item.href}
-              className={cn(
-                "flex items-center gap-2.5 rounded-md py-1.5 pr-7 pl-3 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                isActive(pathname, item.href) && "bg-accent font-medium text-foreground hover:bg-accent"
-              )}
-            >
-              <Pin />
-              <span className="truncate">{item.name}</span>
-            </Link>
-            <PinToggle pinned name={item.name} onClick={() => onUnpin(item.href)} />
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+        <SortableContext items={items.map((item) => item.href)} strategy={verticalListSortingStrategy}>
+          <div className="mt-0.5 space-y-px">
+            {items.map((item) => (
+              <PinnedLeaf
+                key={item.href}
+                item={item}
+                active={isActive(pathname, item.href)}
+                onUnpin={() => onUnpin(item.href)}
+              />
+            ))}
           </div>
-        ))}
-      </div>
+        </SortableContext>
+      </DndContext>
+    </div>
+  );
+}
+
+/** A pinned page. Hovering swaps its colour tile for a drag handle. */
+function PinnedLeaf({
+  item,
+  active,
+  onUnpin,
+}: {
+  item: NavItem & { colorVar: string };
+  active: boolean;
+  onUnpin: () => void;
+}) {
+  const t = useT();
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: item.href });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={
+        {
+          "--pin": `var(${item.colorVar})`,
+          transform: CSS.Transform.toString(transform),
+          transition,
+        } as CSSProperties
+      }
+      className={cn("group/leaf relative", isDragging && "z-10 rounded-md bg-background shadow-lg")}
+    >
+      <Link
+        href={item.href}
+        className={cn(
+          "flex items-center gap-2.5 rounded-md py-1.5 pr-7 pl-3 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          active && "bg-accent font-medium text-foreground hover:bg-accent"
+        )}
+      >
+        <Pin className={cn("group-hover/leaf:opacity-0", isDragging && "opacity-0")} />
+        <span className="truncate">{item.name}</span>
+      </Link>
+      <button
+        ref={setActivatorNodeRef}
+        type="button"
+        title={t("nav.movePin", { name: item.name })}
+        aria-label={t("nav.movePin", { name: item.name })}
+        className={cn(
+          "absolute top-1/2 left-1.5 flex size-5 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded text-muted-foreground opacity-0 group-hover/leaf:opacity-100 hover:text-foreground focus-visible:opacity-100 active:cursor-grabbing",
+          isDragging && "opacity-100"
+        )}
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical className="size-3.5" />
+      </button>
+      <PinToggle pinned name={item.name} onClick={onUnpin} />
     </div>
   );
 }
@@ -456,7 +552,7 @@ export function SidebarContent({
   const navGroups = useLocalizedNav();
   const pathname = usePathname();
   const [folded, setFolded] = useFoldState(pathname);
-  const [pins, togglePin] = usePins(username);
+  const [pins, togglePin, movePin] = usePins(username);
   const unread = useUnreadCount();
 
   const allowedGroups = navGroups.map((group) => ({
@@ -588,6 +684,7 @@ export function SidebarContent({
           pathname={pathname}
           collapsed={collapsed}
           onUnpin={togglePin}
+          onMove={movePin}
         />
 
         {visibleGroups.map((group) => (
