@@ -818,6 +818,7 @@ The DDL and seed are in `sql/supply_partners_migration.sql`, which is run by han
 - **Field keys live in code** (`lib/partners-constants.ts`), so adding a row needs no migration.
   - Forwarder lane rows are stored as `<lane>.<field>` (e.g. `us.ref_price_ss`), and the UI shows one lane at a time.
   - `setPartnerField` rejects any key that is not in the registry.
+- **PIC rows** (`pic_sc`, `pic_sc_2`, `pic_mo` = Supply Chain PIC 1/2, Market Ops PIC; `PIC_FIELD_KEYS`) hold portal usernames, several separated by commas (`splitPicNames`). The grid links each name that matches a `staff.username` (case-insensitive) to `/team/<username>`; unmatched names stay plain text. Seeded from the Factory tab of `20261214 Factory and Logistics.xlsx` on 2026-12-18.
 - Server actions are in `lib/actions/partners.ts`. Reads use the RLS client and writes use the service client, gated by `isAllowed(…, "supplyChain", "partners")`.
 
 ### Sourcing (`sourcing_*`)

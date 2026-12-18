@@ -23,12 +23,25 @@ export const FACTORY_FIELDS: PartnerField[] = [
   { key: "contact_2", label: "Contact Person 2" },
   { key: "trade_term", label: "Trade Term" },
   { key: "payment_term", label: "Payment Term" },
+  // Our own people for this factory (PIC = person in charge), as portal usernames. Supply Chain →
+  // Launch Checklist shows pic_sc / pic_mo as each SKU's PIC (SC) / PIC (MO) unless the checklist
+  // overrides them.
+  { key: "pic_sc", label: "Supply Chain PIC 1" },
+  { key: "pic_sc_2", label: "Supply Chain PIC 2" },
+  { key: "pic_mo", label: "Market Ops PIC" },
   { key: "sku", label: "SKU" },
-  // Our own people for this factory. Supply Chain → Launch Checklist shows these as each SKU's
-  // PIC (SC) / PIC (MO) unless the checklist overrides them.
-  { key: "pic_sc", label: "Our PIC (Supply Chain)" },
-  { key: "pic_mo", label: "Our PIC (Market Ops)" },
 ];
+
+/** Rows whose names link to /team/<username> on the grid. */
+export const PIC_FIELD_KEYS = new Set(["pic_sc", "pic_sc_2", "pic_mo"]);
+
+/** "bell, eugene" / "bell/eugene" → ["bell", "eugene"]. */
+export function splitPicNames(value: string): string[] {
+  return value
+    .split(/[,/、&\n]+/)
+    .map((n) => n.trim())
+    .filter(Boolean);
+}
 
 export const FORWARDER_FIELDS: PartnerField[] = [
   { key: "name_cn", label: "Forwarder Company Name (Chinese)" },

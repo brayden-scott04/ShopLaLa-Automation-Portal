@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, MoreHorizontal, Pencil, Plus, Tags, Trash2 } from "lucide-react";
@@ -41,6 +41,7 @@ import {
   setPartnerField,
   type Partner,
 } from "@/lib/actions/partners";
+import { getStaffDirectory } from "@/lib/actions/staff";
 import { useCanEdit } from "@/components/item-access";
 import {
   FACTORY_FIELDS,
@@ -48,8 +49,10 @@ import {
   FORWARDER_LANES,
   LANE_FIELDS,
   PARTNER_VIEWS,
+  PIC_FIELD_KEYS,
   SHORT_NAME_MAX,
   laneFieldKey,
+  splitPicNames,
   type ForwarderLane,
   type PartnerKind,
 } from "@/lib/partners-constants";
@@ -70,6 +73,8 @@ export function PartnersView({ initialView }: { initialView: PartnerKind }) {
   const [partners, setPartners] = useState<Partner[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lane, setLane] = useState<ForwarderLane>("us");
+  // Lower-cased portal usernames, so PIC names can link to /team/<username>.
+  const [staff, setStaff] = useState<Set<string>>(new Set());
 
   function refresh() {
     return listPartners().then(({ data, error }) => {
@@ -83,6 +88,9 @@ export function PartnersView({ initialView }: { initialView: PartnerKind }) {
 
   useEffect(() => {
     refresh();
+    getStaffDirectory().then(({ data }) => {
+      setStaff(new Set((data ?? []).map((s) => s.username.toLowerCase())));
+    });
   }, []);
 
   function switchView(next: PartnerKind) {
@@ -159,6 +167,7 @@ export function PartnersView({ initialView }: { initialView: PartnerKind }) {
               kind={view}
               partners={visible}
               rows={rows}
+              staff={staff}
               onError={setError}
               onChanged={refresh}
               onCellSaved={(id, key, value) =>
@@ -182,6 +191,33 @@ function pricesHref(partner: Partner) {
   return `/market-ops/products?factory=${encodeURIComponent(partner.short_name)}`;
 }
 
+/** PIC names, each linked to its portal profile. Names with no portal account stay plain text. */
+function PicNames({ value, staff }: { value: string; staff: Set<string> }) {
+  return (
+    <>
+      {splitPicNames(value).map((name, i) => {
+        const username = name.toLowerCase();
+        return (
+          <Fragment key={`${name}-${i}`}>
+            {i > 0 && ", "}
+            {staff.has(username) ? (
+              <Link
+                href={`/team/${encodeURIComponent(username)}`}
+                onClick={(e) => e.stopPropagation()}
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                {name}
+              </Link>
+            ) : (
+              <span title="No portal account with this username">{name}</span>
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
 function withField(fields: Record<string, string>, key: string, value: string) {
   const next = { ...fields };
   if (value) next[key] = value;
@@ -193,6 +229,7 @@ function PartnerGrid({
   kind,
   partners,
   rows,
+  staff,
   onError,
   onChanged,
   onCellSaved,
@@ -200,6 +237,7 @@ function PartnerGrid({
   kind: PartnerKind;
   partners: Partner[];
   rows: Row[];
+  staff: Set<string>;
   onError: (error: string | null) => void;
   onChanged: () => void;
   onCellSaved: (id: string, key: string, value: string) => void;
@@ -345,6 +383,10 @@ function PartnerGrid({
                       <EditableCell
                         value={p.fields[row.key] ?? ""}
                         readOnly={!canEdit}
+                        label={`${row.label} for ${p.short_name}`}
+                        display={
+                          PIC_FIELD_KEYS.has(row.key) ? (v) => <PicNames value={v} staff={staff} /> : undefined
+                        }
                         onSave={(v) => saveCell(p, row.key, v)}
                       />
                     </td>
@@ -387,10 +429,15 @@ function PartnerGrid({
 function EditableCell({
   value,
   readOnly,
+  label,
+  display,
   onSave,
 }: {
   value: string;
   readOnly?: boolean;
+  label?: string;
+  /** Custom rendering of a saved value, e.g. links. The cell then edits via its own button, since links can't sit inside one. */
+  display?: (value: string) => ReactNode;
   onSave: (value: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -413,10 +460,33 @@ function EditableCell({
     el.style.height = `${el.scrollHeight}px`;
   }, [draft, editing]);
 
+  const shown = value ? (display ? display(value) : value) : <span className="text-muted-foreground/40">—</span>;
+
   if (readOnly) {
+    return <div className="min-h-8 w-full px-2.5 py-1.5 whitespace-pre-wrap">{shown}</div>;
+  }
+
+  if (!editing && display) {
+    const startEditing = () => {
+      setDraft(value);
+      setEditing(true);
+    };
     return (
-      <div className="min-h-8 w-full px-2.5 py-1.5 whitespace-pre-wrap">
-        {value || <span className="text-muted-foreground/40">—</span>}
+      <div
+        onClick={startEditing}
+        className="group flex min-h-8 w-full cursor-text items-start gap-1 px-2.5 py-1.5 hover:bg-accent/60"
+      >
+        <span className="min-w-0 flex-1 whitespace-pre-wrap">{shown}</span>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            startEditing();
+          }}
+          aria-label={label ? `Edit ${label}` : "Edit"}
+          className="rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
+        >
+          <Pencil className="size-3.5" />
+        </button>
       </div>
     );
   }
