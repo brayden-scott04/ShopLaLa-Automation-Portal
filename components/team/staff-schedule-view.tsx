@@ -15,6 +15,7 @@ import {
   DAY_KEYS,
   addDays,
   clockIn,
+  daySegments,
   dayWindow,
   fromMinutes,
   hoursOnDate,
@@ -23,12 +24,22 @@ import {
   monthDates,
   statusAt,
   todayIn,
+  untimedOn,
   weekStart,
   zoneCity,
   type ScheduleStatus,
   type WorkSchedule,
 } from "@/lib/work-schedule";
-import { BarLegend, DayBar, HourAxis, Hours, type MinuteRange } from "@/components/team/schedule-bits";
+import {
+  BREAK_CHIP,
+  BarLegend,
+  DayBar,
+  HourAxis,
+  Hours,
+  UntimedBar,
+  WORK_CHIP,
+  type MinuteRange,
+} from "@/components/team/schedule-bits";
 import { MiniStat } from "@/components/team/skill-progress";
 
 type Zone = "theirs" | "mine";
@@ -36,19 +47,22 @@ type Zone = "theirs" | "mine";
 export const STATUS_STYLE: Record<ScheduleStatus, string> = {
   working: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
   break: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  workingDay: "border border-dashed border-emerald-500/50 text-emerald-700 dark:text-emerald-400",
   off: "bg-muted text-muted-foreground",
+};
+
+const STATUS_DOT: Record<ScheduleStatus, string> = {
+  working: "bg-emerald-500",
+  break: "bg-amber-500",
+  workingDay: "bg-emerald-500/50",
+  off: "bg-muted-foreground/50",
 };
 
 export function StatusPill({ status }: { status: ScheduleStatus }) {
   const t = useT();
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium", STATUS_STYLE[status])}>
-      <span
-        className={cn(
-          "size-1.5 rounded-full",
-          status === "working" ? "bg-emerald-500" : status === "break" ? "bg-amber-500" : "bg-muted-foreground/50",
-        )}
-      />
+      <span className={cn("size-1.5 rounded-full", STATUS_DOT[status])} />
       {t(`workSchedule.status.${status}`)}
     </span>
   );
@@ -111,13 +125,17 @@ export function StaffScheduleView({ username }: { username: string }) {
       const date = addDays(monday, i);
       const ranges = rangesOnDate(schedule, date, zone);
       const hours = ranges.work.reduce((s, [a, b]) => s + (b - a), 0) / 60;
-      return { key, date, ...ranges, hours, isToday: date === today };
+      const breakHours = ranges.breaks.reduce((s, [a, b]) => s + (b - a), 0) / 60;
+      const untimed = hours === 0 && untimedOn(schedule, date);
+      return { key, date, ...ranges, hours, breakHours, untimed, isToday: date === today };
     });
     const week = days.reduce((s, d) => s + d.hours, 0);
-    const workingDays = days.filter((d) => d.hours > 0).length;
+    const timedDays = days.filter((d) => d.hours > 0).length;
+    const untimedDays = days.filter((d) => d.untimed).length;
+    const workingDays = timedDays + untimedDays;
     const month = monthDates(today).reduce((s, d) => s + hoursOnDate(schedule, d, zone), 0);
     const [h, m] = clockIn(now, zone).split(":").map(Number);
-    return { today, days, week, workingDays, month, marker: h * 60 + m, status: statusAt(schedule, now) };
+    return { today, days, week, workingDays, timedDays, untimedDays, month, marker: h * 60 + m, status: statusAt(schedule, now) };
   }, [schedule, zone, now]);
 
   if (isLoading) {
@@ -166,10 +184,18 @@ export function StaffScheduleView({ username }: { username: string }) {
             {t("workSchedule.localTime", { time: clockIn(now, schedule.timezone), zone: zoneCity(schedule.timezone) })}
           </p>
         </div>
-        <MiniStat label={t("workSchedule.perWeek")} value={t("workSchedule.hoursShort", { hours: Math.round(view.week * 10) / 10 })} hint={t("workSchedule.workingDaysCount", { count: view.workingDays })} />
+        <MiniStat
+          label={t("workSchedule.perWeek")}
+          value={t("workSchedule.hoursShort", { hours: Math.round(view.week * 10) / 10 })}
+          hint={
+            t("workSchedule.workingDaysCount", { count: view.workingDays }) +
+            (view.untimedDays ? ` · ${t("workSchedule.untimedNote", { count: view.untimedDays })}` : "")
+          }
+        />
+        {/* Days without set hours add no hours, so they'd only drag the average down. */}
         <MiniStat
           label={t("workSchedule.avgPerDay")}
-          value={t("workSchedule.hoursShort", { hours: view.workingDays ? Math.round((view.week / view.workingDays) * 10) / 10 : 0 })}
+          value={t("workSchedule.hoursShort", { hours: view.timedDays ? Math.round((view.week / view.timedDays) * 10) / 10 : 0 })}
         />
         <MiniStat
           label={t("workSchedule.thisMonth")}
@@ -218,6 +244,10 @@ export function StaffScheduleView({ username }: { username: string }) {
           </div>
           {view.days.map((d, i) => {
             const day = schedule.days[i];
+            // Green work / amber break chips: their own template times, or the spans converted to my zone.
+            const workChips = template ? daySegments(day).work : d.work;
+            const showTemplateBreaks = template && day.working && day.hasHours;
+            const off = d.hours === 0 && !d.untimed;
             return (
               <div
                 key={d.key}
@@ -227,31 +257,56 @@ export function StaffScheduleView({ username }: { username: string }) {
                 )}
               >
                 <div className="text-sm">
-                  <span className={cn("font-medium", d.hours === 0 && "text-muted-foreground")}>
+                  <span className={cn("font-medium", off && "text-muted-foreground")}>
                     {t(`workSchedule.days.${d.key}`)}
                   </span>
                   {d.isToday && <span className="ml-1.5 text-[11px] text-primary">{t("workSchedule.today")}</span>}
                   <p className="text-xs text-muted-foreground tabular-nums">
-                    {template
-                      ? day.working
-                        ? `${day.start}–${day.end}${day.end <= day.start ? ` ${t("workSchedule.nextDay")}` : ""}`
-                        : t("workSchedule.dayOff")
-                      : d.work.length
-                        ? d.work.map(([s, e]) => `${fromMinutes(s)}–${fromMinutes(e)}`).join(", ")
-                        : t("workSchedule.dayOff")}
+                    {d.untimed
+                      ? t("workSchedule.noSetHoursShort")
+                      : template
+                        ? day.working
+                          ? `${day.start}–${day.end}${day.end <= day.start ? ` ${t("workSchedule.nextDay")}` : ""}`
+                          : t("workSchedule.dayOff")
+                        : d.work.length
+                          ? `${fromMinutes(d.work[0][0])}–${fromMinutes(d.work[d.work.length - 1][1])}`
+                          : t("workSchedule.dayOff")}
                   </p>
                 </div>
-                <Hours value={d.hours} dashZero className="text-right text-sm font-medium md:order-last" />
+                <div className="text-right md:order-last">
+                  <Hours value={d.hours} dashZero className="text-sm font-medium" />
+                  {d.breakHours > 0 && (
+                    <p className="text-[11px] tabular-nums text-amber-700 dark:text-amber-400">
+                      {t("workSchedule.breakShort", { hours: Math.round(d.breakHours * 10) / 10 })}
+                    </p>
+                  )}
+                </div>
                 <div className="col-span-2 space-y-1 md:col-span-1">
-                  <DayBar work={d.work} breaks={d.breaks} marker={d.isToday ? view.marker : null} />
-                  {template && day.working && day.breaks.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {day.breaks.map((b, bi) => (
-                        <span key={bi} className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-800 tabular-nums dark:text-amber-300">
-                          {`${b.start}–${b.end}`}
-                          {b.label && ` · ${b.label}`}
+                  {d.untimed ? (
+                    <UntimedBar />
+                  ) : (
+                    <DayBar work={d.work} breaks={d.breaks} marker={d.isToday ? view.marker : null} />
+                  )}
+                  {(workChips.length > 0 || (showTemplateBreaks ? day.breaks.length > 0 : !template && d.breaks.length > 0)) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {workChips.map(([s, e], wi) => (
+                        <span key={`w${wi}`} className={WORK_CHIP}>
+                          {`${fromMinutes(s)}–${fromMinutes(e)}`}
                         </span>
                       ))}
+                      {showTemplateBreaks
+                        ? day.breaks.map((b, bi) => (
+                            <span key={`b${bi}`} className={BREAK_CHIP}>
+                              {`${b.start}–${b.end}`}
+                              {b.label && ` · ${b.label}`}
+                            </span>
+                          ))
+                        : !template &&
+                          d.breaks.map(([s, e], bi) => (
+                            <span key={`b${bi}`} className={BREAK_CHIP}>
+                              {`${fromMinutes(s)}–${fromMinutes(e)}`}
+                            </span>
+                          ))}
                     </div>
                   )}
                 </div>

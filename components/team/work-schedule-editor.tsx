@@ -16,18 +16,31 @@ import {
   DAY_KEYS,
   BREAK_LABEL_MAX,
   MAX_BREAKS,
+  dayBreakMinutes,
   dayIssue,
   dayMinutes,
   daySegments,
   defaultSchedule,
+  fromMinutes,
   isOvernight,
+  isUntimedWorkDay,
   isValidTimeZone,
   roundHours,
   weekMinutes,
   type DaySchedule,
   type WorkScheduleInput,
 } from "@/lib/work-schedule";
-import { BarLegend, DayBar, HourAxis, ZoneSelect, wrapToDay } from "@/components/team/schedule-bits";
+import {
+  BREAK_BAR,
+  BarLegend,
+  DayBar,
+  HourAxis,
+  UntimedBar,
+  WORK_BAR,
+  WORK_CHIP,
+  ZoneSelect,
+  wrapToDay,
+} from "@/components/team/schedule-bits";
 
 const TIME_INPUT = "h-8 w-[6.75rem] px-2 tabular-nums";
 
@@ -112,7 +125,7 @@ export function WorkScheduleCard() {
   }
 
   const total = draft ? roundHours(weekMinutes(draft)) : 0;
-  const workingDays = draft?.days.filter((d) => d.working && dayMinutes(d) > 0).length ?? 0;
+  const workingDays = draft?.days.filter((d) => isUntimedWorkDay(d) || (d.working && dayMinutes(d) > 0)).length ?? 0;
 
   return (
     <Card>
@@ -248,6 +261,9 @@ function DayRow({
     onChange({ breaks: [...day.breaks, { start, end, label: "" }] });
   }
 
+  const breakHours = roundHours(dayBreakMinutes(day));
+  const timed = day.working && day.hasHours;
+
   return (
     <div className={cn("space-y-2 px-3 py-2.5", issue && "bg-destructive/5")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -265,86 +281,136 @@ function DayRow({
 
         {day.working ? (
           <>
-            <div className="flex items-center gap-1.5">
-              <Input
-                type="time"
-                value={day.start}
-                onChange={(e) => e.target.value && onChange({ start: e.target.value })}
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title={t("workSchedule.setHoursHint")}>
+              <Switch
+                size="sm"
+                checked={day.hasHours}
+                onCheckedChange={(checked) => onChange({ hasHours: checked })}
                 disabled={disabled}
-                aria-label={t("workSchedule.start")}
-                className={TIME_INPUT}
               />
-              <span className="text-muted-foreground">–</span>
-              <Input
-                type="time"
-                value={day.end}
-                onChange={(e) => e.target.value && onChange({ end: e.target.value })}
-                disabled={disabled}
-                aria-label={t("workSchedule.end")}
-                className={TIME_INPUT}
-              />
-              {isOvernight(day) && day.start !== day.end && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                  {t("workSchedule.nextDay")}
-                </span>
+              {t("workSchedule.setHours")}
+            </label>
+            {timed && (
+              <div className="flex items-center gap-1.5">
+                <span aria-hidden className={cn("size-2.5 rounded-sm", WORK_BAR)} />
+                <Input
+                  type="time"
+                  value={day.start}
+                  onChange={(e) => e.target.value && onChange({ start: e.target.value })}
+                  disabled={disabled}
+                  aria-label={t("workSchedule.start")}
+                  className={TIME_INPUT}
+                />
+                <span className="text-muted-foreground">–</span>
+                <Input
+                  type="time"
+                  value={day.end}
+                  onChange={(e) => e.target.value && onChange({ end: e.target.value })}
+                  disabled={disabled}
+                  aria-label={t("workSchedule.end")}
+                  className={TIME_INPUT}
+                />
+                {isOvernight(day) && day.start !== day.end && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                    {t("workSchedule.nextDay")}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="ml-auto text-right">
+              {timed ? (
+                <>
+                  <p className="text-sm font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {t("workSchedule.hoursShort", { hours })}
+                  </p>
+                  {breakHours > 0 && (
+                    <p className="text-[11px] tabular-nums text-amber-700 dark:text-amber-400">
+                      {t("workSchedule.breakShort", { hours: breakHours })}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <span className="text-xs text-muted-foreground">{t("workSchedule.noSetHoursShort")}</span>
               )}
             </div>
-            <span className="ml-auto text-sm font-medium tabular-nums">{t("workSchedule.hoursShort", { hours })}</span>
           </>
         ) : (
           <span className="text-sm text-muted-foreground">{t("workSchedule.dayOff")}</span>
         )}
       </div>
 
-      {day.working && (
+      {day.working && !day.hasHours && (
+        <div className="pl-0 sm:pl-[8.75rem]">
+          <UntimedBar />
+        </div>
+      )}
+
+      {timed && (
         <div className="space-y-2 pl-0 sm:pl-[8.75rem]">
-          <DayBar work={wrapToDay(segments.work)} breaks={wrapToDay(segments.breaks)} className="h-2.5" />
-          {day.breaks.map((b, bi) => (
-            <div key={bi} className="flex flex-wrap items-center gap-1.5">
-              <Input
-                type="time"
-                value={b.start}
-                onChange={(e) => e.target.value && setBreak(bi, { start: e.target.value })}
-                disabled={disabled}
-                aria-label={t("workSchedule.breakStart")}
-                className={TIME_INPUT}
-              />
-              <span className="text-muted-foreground">–</span>
-              <Input
-                type="time"
-                value={b.end}
-                onChange={(e) => e.target.value && setBreak(bi, { end: e.target.value })}
-                disabled={disabled}
-                aria-label={t("workSchedule.breakEnd")}
-                className={TIME_INPUT}
-              />
-              <Input
-                value={b.label}
-                maxLength={BREAK_LABEL_MAX}
-                onChange={(e) => setBreak(bi, { label: e.target.value })}
-                disabled={disabled}
-                placeholder={t("workSchedule.breakLabelPlaceholder")}
-                aria-label={t("workSchedule.breakLabel")}
-                className="h-8 min-w-0 flex-1 basis-28"
-              />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => onChange({ breaks: day.breaks.filter((_, j) => j !== bi) })}
-                disabled={disabled}
-                aria-label={t("workSchedule.removeBreak")}
-                title={t("workSchedule.removeBreak")}
-              >
-                <X />
+          <DayBar work={wrapToDay(segments.work)} breaks={wrapToDay(segments.breaks)} className="h-3" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{t("workSchedule.workPeriods")}</span>
+            {segments.work.map(([s, e], wi) => (
+              <span key={wi} className={WORK_CHIP}>
+                {`${fromMinutes(s)}–${fromMinutes(e)}`}
+              </span>
+            ))}
+          </div>
+          <div className="space-y-1.5 rounded-md border-l-2 border-amber-400 bg-amber-500/5 py-1.5 pr-1.5 pl-2.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+              <span aria-hidden className={cn("size-2.5 rounded-sm", BREAK_BAR)} />
+              {t("workSchedule.breaksTitle")}
+              {day.breaks.length === 0 && (
+                <span className="font-normal text-muted-foreground">· {t("workSchedule.noBreaks")}</span>
+              )}
+            </p>
+            {day.breaks.map((b, bi) => (
+              <div key={bi} className="flex flex-wrap items-center gap-1.5">
+                <Input
+                  type="time"
+                  value={b.start}
+                  onChange={(e) => e.target.value && setBreak(bi, { start: e.target.value })}
+                  disabled={disabled}
+                  aria-label={t("workSchedule.breakStart")}
+                  className={TIME_INPUT}
+                />
+                <span className="text-muted-foreground">–</span>
+                <Input
+                  type="time"
+                  value={b.end}
+                  onChange={(e) => e.target.value && setBreak(bi, { end: e.target.value })}
+                  disabled={disabled}
+                  aria-label={t("workSchedule.breakEnd")}
+                  className={TIME_INPUT}
+                />
+                <Input
+                  value={b.label}
+                  maxLength={BREAK_LABEL_MAX}
+                  onChange={(e) => setBreak(bi, { label: e.target.value })}
+                  disabled={disabled}
+                  placeholder={t("workSchedule.breakLabelPlaceholder")}
+                  aria-label={t("workSchedule.breakLabel")}
+                  className="h-8 min-w-0 flex-1 basis-28"
+                />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => onChange({ breaks: day.breaks.filter((_, j) => j !== bi) })}
+                  disabled={disabled}
+                  aria-label={t("workSchedule.removeBreak")}
+                  title={t("workSchedule.removeBreak")}
+                >
+                  <X />
+                </Button>
+              </div>
+            ))}
+            {day.breaks.length < MAX_BREAKS && (
+              <Button variant="ghost" size="xs" onClick={addBreak} disabled={disabled} className="text-amber-800 dark:text-amber-300">
+                <Plus />
+                {t("workSchedule.addBreak")}
               </Button>
-            </div>
-          ))}
-          {day.breaks.length < MAX_BREAKS && (
-            <Button variant="ghost" size="xs" onClick={addBreak} disabled={disabled} className="text-muted-foreground">
-              <Plus />
-              {t("workSchedule.addBreak")}
-            </Button>
-          )}
+            )}
+          </div>
           {issue && <p className="text-xs text-destructive">{t(`workSchedule.issues.${issue}`)}</p>}
         </div>
       )}

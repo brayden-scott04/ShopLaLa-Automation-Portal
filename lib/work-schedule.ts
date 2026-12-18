@@ -53,6 +53,9 @@ const breakSchema = z.object({
 });
 const daySchema = z.object({
   working: z.boolean(),
+  // false = working that day, but no set hours (start/end/breaks are kept, just not used).
+  // Rows saved before this existed have no key and read as true.
+  hasHours: z.boolean().default(true),
   start: z.string().regex(TIME),
   end: z.string().regex(TIME),
   breaks: z.array(breakSchema).max(MAX_BREAKS),
@@ -75,6 +78,7 @@ export function defaultSchedule(timezone: string = DEFAULT_TIMEZONE): WorkSchedu
     timezone,
     days: DAY_KEYS.map((_, i) => ({
       working: i < 5,
+      hasHours: true,
       start: "09:00",
       end: "18:00",
       breaks: i < 5 ? [{ start: "12:00", end: "13:00", label: "" }] : [],
@@ -142,9 +146,14 @@ function mergeRanges(ranges: Range[]): Range[] {
   return out;
 }
 
+/** A working day with no set hours: it counts as a working day but adds no hours. */
+export function isUntimedWorkDay(day: Pick<DaySchedule, "working" | "hasHours">): boolean {
+  return day.working && !day.hasHours;
+}
+
 /** Working time and break time for one day, as minutes from its midnight (may run past 1440). */
 export function daySegments(day: DaySchedule): { work: Range[]; breaks: Range[] } {
-  if (!day.working) return { work: [], breaks: [] };
+  if (!day.working || !day.hasHours) return { work: [], breaks: [] };
   const shift = shiftRange(day);
   const breaks = mergeRanges(
     day.breaks
@@ -166,6 +175,10 @@ export function dayMinutes(day: DaySchedule): number {
   return daySegments(day).work.reduce((sum, [s, e]) => sum + (e - s), 0);
 }
 
+export function dayBreakMinutes(day: DaySchedule): number {
+  return daySegments(day).breaks.reduce((sum, [s, e]) => sum + (e - s), 0);
+}
+
 export function weekMinutes(schedule: Pick<WorkScheduleInput, "days">): number {
   return schedule.days.reduce((sum, d) => sum + dayMinutes(d), 0);
 }
@@ -179,7 +192,7 @@ export type ScheduleIssue = "sameStartEnd" | "breakOutside" | "breakEmpty" | "br
 
 /** Problems that block saving, per day (null = fine). Also enforced by saveMyWorkSchedule. */
 export function dayIssue(day: DaySchedule): ScheduleIssue | null {
-  if (!day.working) return null;
+  if (!day.working || !day.hasHours) return null;
   if (day.start === day.end) return "sameStartEnd";
   const shift = shiftRange(day);
   const ranges: Range[] = [];
@@ -322,11 +335,21 @@ export function hoursOnDate(schedule: WorkScheduleInput, date: string, viewTz: s
     .reduce((sum, i) => sum + (i.end - i.start) / HOUR_MS, 0);
 }
 
-export type ScheduleStatus = "working" | "break" | "off";
+/**
+ * Whether `date` is a working day with no set hours. Such a day has no times to convert between
+ * zones, so it is matched by calendar date.
+ */
+export function untimedOn(schedule: Pick<WorkScheduleInput, "days">, date: string): boolean {
+  return isUntimedWorkDay(schedule.days[weekdayIndex(date)]);
+}
+
+/** "workingDay" = today is a working day with no set hours, so "now" can't be more precise. */
+export type ScheduleStatus = "working" | "break" | "workingDay" | "off";
 
 /** What the person is doing at instant `at`. */
 export function statusAt(schedule: WorkScheduleInput, at: number): ScheduleStatus {
   const date = todayIn(schedule.timezone, at);
   const hit = intervalsBetween(schedule, date, at, at + 1)[0];
-  return hit ? hit.kind === "work" ? "working" : "break" : "off";
+  if (hit) return hit.kind === "work" ? "working" : "break";
+  return untimedOn(schedule, date) ? "workingDay" : "off";
 }

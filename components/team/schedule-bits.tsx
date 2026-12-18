@@ -19,9 +19,16 @@ export function wrapToDay(ranges: MinuteRange[]): MinuteRange[] {
   return out;
 }
 
-export const WORK_BAR = "bg-emerald-500/80 dark:bg-emerald-500/70";
+export const WORK_BAR = "bg-emerald-500 dark:bg-emerald-500/80";
 export const BREAK_BAR =
-  "bg-amber-400/70 bg-[repeating-linear-gradient(45deg,transparent_0_3px,rgba(255,255,255,0.35)_3px_6px)] dark:bg-amber-500/50";
+  "bg-amber-400 bg-[repeating-linear-gradient(45deg,transparent_0_3px,rgba(255,255,255,0.5)_3px_6px)] dark:bg-amber-500/80";
+/** A working day with no set hours: a dashed outline in the work colour instead of a filled span. */
+export const UNTIMED_BAR =
+  "border border-dashed border-emerald-500/70 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
+
+/** Small rounded time chips, green for working spans and amber for breaks. */
+export const WORK_CHIP = "rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-800 tabular-nums dark:text-emerald-300";
+export const BREAK_CHIP = "rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-800 tabular-nums dark:text-amber-300";
 
 /** A 0–24h track with working time and breaks. `marker` draws a vertical line at that minute. */
 export function DayBar({
@@ -53,17 +60,28 @@ export function DayBar({
           style={{ left: pct(r[0]), width: width(r) }}
         />
       ))}
+      {/* The side borders cut a gap between a break and the work on either side of it. */}
       {breaks.map((r, i) => (
         <div
           key={`b${i}`}
           title={titleFor?.("break", r) ?? `${fromMinutes(r[0])}–${fromMinutes(r[1])}`}
-          className={cn("absolute inset-y-0", BREAK_BAR)}
+          className={cn("absolute inset-y-0 border-x-2 border-background", BREAK_BAR)}
           style={{ left: pct(r[0]), width: width(r) }}
         />
       ))}
       {marker != null && marker >= 0 && marker <= DAY && (
         <div className="absolute inset-y-0 w-0.5 bg-destructive" style={{ left: pct(marker) }} />
       )}
+    </div>
+  );
+}
+
+/** Stands in for DayBar on a working day with no set hours. */
+export function UntimedBar({ className }: { className?: string }) {
+  const t = useT();
+  return (
+    <div className={cn("flex h-5 items-center rounded px-2 text-[11px] font-medium", UNTIMED_BAR, className)}>
+      {t("workSchedule.noSetHours")}
     </div>
   );
 }
@@ -96,6 +114,10 @@ export function BarLegend() {
       <span className="inline-flex items-center gap-1.5">
         <span className={cn("inline-block h-3 w-5 rounded-sm", BREAK_BAR)} />
         {t("workSchedule.legendBreak")}
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <span className={cn("inline-block h-3 w-5 rounded-sm", UNTIMED_BAR)} />
+        {t("workSchedule.legendNoHours")}
       </span>
     </div>
   );

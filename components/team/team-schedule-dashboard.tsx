@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Check, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,12 +24,23 @@ import {
   statusAt,
   toMinutes,
   todayIn,
+  untimedOn,
   weekStart,
   zoneCity,
   type WorkSchedule,
 } from "@/lib/work-schedule";
 import { useVisiblePolling } from "@/lib/use-visible-polling";
-import { BarLegend, DayBar, HourAxis, Hours, SELECT_CLASS, ZoneSelect, type MinuteRange } from "@/components/team/schedule-bits";
+import {
+  BarLegend,
+  DayBar,
+  HourAxis,
+  Hours,
+  SELECT_CLASS,
+  UNTIMED_BAR,
+  UntimedBar,
+  ZoneSelect,
+  type MinuteRange,
+} from "@/components/team/schedule-bits";
 import { MiniStat } from "@/components/team/skill-progress";
 import { StatusPill, rangesOnDate } from "@/components/team/staff-schedule-view";
 
@@ -56,10 +67,16 @@ interface Row {
   work: MinuteRange[];
   breaks: MinuteRange[];
   day: number;
+  /** Working that day, but with no set hours (so `day` is 0). */
+  untimed: boolean;
   week: number[];
+  weekUntimed: boolean[];
   weekTotal: number;
   month: number;
+  /** Working days in the month, including days with no set hours. */
   monthDays: number;
+  /** Days in the month with hours, for the per-day average. */
+  monthTimedDays: number;
 }
 
 /** /team/schedule: who works when, plus hours per day / week / month. Every signed-in staff member. */
@@ -111,16 +128,20 @@ export function TeamScheduleDashboard() {
         const { work, breaks } = rangesOnDate(schedule, date, zone);
         const week = weekDates.map((d) => hoursOnDate(schedule, d, zone));
         const monthHours = month.map((d) => hoursOnDate(schedule, d, zone));
+        const day = work.reduce((s, [a, b]) => s + (b - a), 0) / 60;
         return {
           person,
           schedule,
           work,
           breaks,
-          day: work.reduce((s, [a, b]) => s + (b - a), 0) / 60,
+          day,
+          untimed: day === 0 && untimedOn(schedule, date),
           week,
+          weekUntimed: weekDates.map((d, i) => week[i] === 0 && untimedOn(schedule, d)),
           weekTotal: week.reduce((a, b) => a + b, 0),
           month: monthHours.reduce((a, b) => a + b, 0),
-          monthDays: monthHours.filter((h) => h > 0).length,
+          monthDays: monthHours.filter((h, i) => h > 0 || untimedOn(schedule, month[i])).length,
+          monthTimedDays: monthHours.filter((h) => h > 0).length,
         };
       });
   }, [data, date, zone, weekDates]);
@@ -142,7 +163,7 @@ export function TeamScheduleDashboard() {
   const rows = useMemo(() => {
     const filtered = allRows.filter((r) => {
       if (!matchesPerson(r.person)) return false;
-      if (show === "working") return r.day > 0;
+      if (show === "working") return r.day > 0 || r.untimed;
       if (show === "available") return marker != null && within(r.work, marker);
       return true;
     });
@@ -155,8 +176,8 @@ export function TeamScheduleDashboard() {
             ? r.weekTotal
             : sort.key === "month"
               ? r.month
-              : r.monthDays
-                ? r.month / r.monthDays
+              : r.monthTimedDays
+                ? r.month / r.monthTimedDays
                 : 0;
     return [...filtered].sort((a, b) => {
       const va = value(a);
@@ -185,7 +206,7 @@ export function TeamScheduleDashboard() {
       week: weekDates.map((_, i) => rows.reduce((s, r) => s + r.week[i], 0)),
       weekTotal: rows.reduce((s, r) => s + r.weekTotal, 0),
       month: rows.reduce((s, r) => s + r.month, 0),
-      working: rows.filter((r) => r.day > 0).length,
+      working: rows.filter((r) => r.day > 0 || r.untimed).length,
       available: marker == null ? null : rows.filter((r) => within(r.work, marker)).length,
     }),
     [rows, weekDates, marker],
@@ -425,15 +446,19 @@ export function TeamScheduleDashboard() {
                         )}
                       </div>
                     </div>
-                    <DayBar
-                      work={r.work}
-                      breaks={r.breaks}
-                      marker={marker}
-                      className="h-6"
-                      titleFor={(kind, [s, e]) =>
-                        `${r.person.username} · ${kind === "work" ? t("workSchedule.legendWork") : t("workSchedule.legendBreak")} ${fromMinutes(s)}–${fromMinutes(e)}`
-                      }
-                    />
+                    {r.untimed ? (
+                      <UntimedBar className="h-6" />
+                    ) : (
+                      <DayBar
+                        work={r.work}
+                        breaks={r.breaks}
+                        marker={marker}
+                        className="h-6"
+                        titleFor={(kind, [s, e]) =>
+                          `${r.person.username} · ${kind === "work" ? t("workSchedule.legendWork") : t("workSchedule.legendBreak")} ${fromMinutes(s)}–${fromMinutes(e)}`
+                        }
+                      />
+                    )}
                     <Hours value={r.day} dashZero className="text-right text-sm" />
                   </div>
                 ))}
@@ -490,20 +515,30 @@ export function TeamScheduleDashboard() {
                         <td className="px-3 py-2">{personLink(r.person)}</td>
                         {r.week.map((h, i) => (
                           <td key={i} className={cn("px-1 py-1 text-center", weekDates[i] === date && "bg-primary/5")}>
-                            <span
-                              className={cn(
-                                "inline-block min-w-12 rounded px-1.5 py-0.5 text-xs tabular-nums",
-                                h <= 0
-                                  ? "text-muted-foreground"
-                                  : h >= 8
-                                    ? "bg-emerald-500/25 text-emerald-800 dark:text-emerald-300"
-                                    : h >= 4
-                                      ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                                      : "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
-                              )}
-                            >
-                              {h > 0 ? r1(h) : t("common.dash")}
-                            </span>
+                            {r.weekUntimed[i] ? (
+                              <span
+                                title={t("workSchedule.noSetHours")}
+                                aria-label={t("workSchedule.noSetHours")}
+                                className={cn("inline-flex min-w-12 justify-center rounded px-1.5 py-0.5", UNTIMED_BAR)}
+                              >
+                                <Check className="size-3.5" />
+                              </span>
+                            ) : (
+                              <span
+                                className={cn(
+                                  "inline-block min-w-12 rounded px-1.5 py-0.5 text-xs tabular-nums",
+                                  h <= 0
+                                    ? "text-muted-foreground"
+                                    : h >= 8
+                                      ? "bg-emerald-500/25 text-emerald-800 dark:text-emerald-300"
+                                      : h >= 4
+                                        ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                                        : "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
+                                )}
+                              >
+                                {h > 0 ? r1(h) : t("common.dash")}
+                              </span>
+                            )}
                           </td>
                         ))}
                         <td className="px-3 py-2 text-right font-semibold">
@@ -558,7 +593,7 @@ export function TeamScheduleDashboard() {
                         <td className="px-3 py-2 text-right"><Hours value={r.month} dashZero /></td>
                         <td className="px-3 py-2 text-right tabular-nums">{r.monthDays}</td>
                         <td className="px-3 py-2 text-right">
-                          <Hours value={r.monthDays ? r.month / r.monthDays : 0} dashZero />
+                          <Hours value={r.monthTimedDays ? r.month / r.monthTimedDays : 0} dashZero />
                         </td>
                       </tr>
                     ))}

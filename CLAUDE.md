@@ -793,6 +793,9 @@ run by hand; until then every schedule reads as "not set" and saving returns `er
 - One row per `username` (FK, `ON UPDATE CASCADE`, `ON DELETE CASCADE`): `timezone` (IANA) and `days` jsonb, always 7
   entries Monday first: `{ working, start, end, breaks: [{ start, end, label }] }`, times `"HH:MM"` in that timezone.
   `end <= start` = the shift runs past midnight. Off days keep their times so switching them back on restores them.
+  `hasHours: false` ("Set hours" switch off) = working that day with no set hours: it counts as a working day
+  (dashed green bar, "Working today" status) but adds no hours, isn't "available at" any time, and is left out of
+  per-day averages. Matched by calendar date, not converted between zones. Missing key (older rows) = `true`.
 - Validation is `workScheduleSchema` + `dayIssue()` in `lib/work-schedule.ts` (breaks inside the shift, no overlaps), run
   in the editor and again in `saveMyWorkSchedule`. **Only your own row can be written**; anyone signed in can read all.
   RLS on with no policies, service client in `lib/actions/work-schedule.ts`.
