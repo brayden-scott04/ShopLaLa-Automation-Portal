@@ -104,6 +104,126 @@ function nextUpcomingSlot(): string {
   return CANONICAL_SLOTS.find((s) => s >= candidate) ?? CANONICAL_SLOTS[0];
 }
 
+/** How many days ahead a manual top-up can be scheduled. */
+const MANUAL_MAX_DAY_OFFSET = 5;
+
+/** Whole days from SGT date `from` to `to` (both "YYYY-MM-DD"). */
+function daysBetween(from: string, to: string): number {
+  const toUtc = (d: string) => {
+    const [y, m, day] = d.split("-").map(Number);
+    return Date.UTC(y, m - 1, day);
+  };
+  return Math.round((toUtc(to) - toUtc(from)) / 86_400_000);
+}
+
+/** The ten-minute slot a typed "HH:MM" falls in, or null if it isn't a time. */
+function slotForTime(value: string): string | null {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 23 || m > 59) return null;
+  return `${String(h).padStart(2, "0")}:${String(Math.floor(m / 10) * 10).padStart(2, "0")}`;
+}
+
+/**
+ * Day + slot picker for a manual top-up. Step a slot at a time with the arrows,
+ * or type the date and the SGT time directly; a typed time snaps down to its
+ * 10-minute slot, and a slot that has already passed falls back to the next
+ * open one.
+ */
+function ManualSlotPicker({
+  countryCode,
+  dayOffset,
+  slot,
+  availableRows,
+  onChange,
+}: {
+  countryCode: string;
+  dayOffset: number;
+  /** The slot that will be used, always one of `availableRows`. */
+  slot: string;
+  availableRows: { slot: string; date: string }[];
+  onChange: (dayOffset: number, slot: string) => void;
+}) {
+  const index = Math.max(
+    availableRows.findIndex((r) => r.slot === slot),
+    0
+  );
+  const today = todaySgt();
+  const date = shiftDateSgt(today, dayOffset);
+
+  function handleDate(value: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+    const offset = daysBetween(today, value);
+    if (offset < 0 || offset > MANUAL_MAX_DAY_OFFSET) return;
+    onChange(offset, slot);
+  }
+
+  function handleTime(value: string) {
+    const typed = slotForTime(value);
+    if (!typed) return;
+    const open = availableRows.find((r) => r.slot >= typed) ?? availableRows[availableRows.length - 1];
+    if (open) onChange(dayOffset, open.slot);
+  }
+
+  const inputClass =
+    "rounded-md border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+
+  return (
+    <div>
+      <label className="mb-1 block text-xs font-medium text-muted-foreground">Slot</label>
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (index > 0) onChange(dayOffset, availableRows[index - 1].slot);
+            else if (dayOffset > 0) onChange(dayOffset - 1, CANONICAL_SLOTS[CANONICAL_SLOTS.length - 1]);
+          }}
+          disabled={index <= 0 && dayOffset <= 0}
+          className="rounded-md px-2 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+          title="Previous slot"
+        >
+          ←
+        </button>
+        <input
+          type="date"
+          aria-label="Date (SGT)"
+          value={date}
+          min={today}
+          max={shiftDateSgt(today, MANUAL_MAX_DAY_OFFSET)}
+          onChange={(e) => handleDate(e.target.value)}
+          className={inputClass}
+        />
+        <input
+          type="time"
+          aria-label="Time (SGT)"
+          step={600}
+          value={slot}
+          onChange={(e) => handleTime(e.target.value)}
+          className={`${inputClass} w-28`}
+        />
+        <span className="text-sm text-muted-foreground">SGT</span>
+        <button
+          type="button"
+          onClick={() => {
+            if (index < availableRows.length - 1) onChange(dayOffset, availableRows[index + 1].slot);
+            else onChange(Math.min(dayOffset + 1, MANUAL_MAX_DAY_OFFSET), CANONICAL_SLOTS[0]);
+          }}
+          disabled={index >= availableRows.length - 1 && dayOffset >= MANUAL_MAX_DAY_OFFSET}
+          className="rounded-md px-2 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+          title="Next slot"
+        >
+          →
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        <LocalSlot countryCode={countryCode} slot={slot} date={date} />
+      </p>
+    </div>
+  );
+}
+
 function relativeDayLabel(offset: number): string {
   if (offset === 0) return "Today";
   if (offset === 1) return "Tomorrow";
@@ -676,28 +796,25 @@ function LiveProjectionCard({
     [topups, viewedDate]
   );
 
-  const [prevDayOffset, setPrevDayOffset] = useState(dayOffset);
-  if (prevDayOffset !== dayOffset) {
-    const movedBackward = dayOffset < prevDayOffset;
-    setPrevDayOffset(dayOffset);
-    const target = movedBackward ? availableRows[availableRows.length - 1] : availableRows[0];
-    if (target) setSlot(target.slot);
+  // The chosen slot if it's still open on the viewed day, else the next open one.
+  const effectiveSlot = availableRows.some((r) => r.slot === slot)
+    ? slot
+    : availableRows.find((r) => r.slot > slot)?.slot ?? availableRows[0]?.slot ?? slot;
+
+  function pickSlot(nextDayOffset: number, nextSlot: string) {
+    setDayOffset(nextDayOffset);
+    setSlot(nextSlot);
   }
 
-  const selectedIndex = Math.max(
-    availableRows.findIndex((r) => r.slot === slot),
-    0
-  );
-
   function handleCreate() {
-    const target = availableRows.find((r) => r.slot === slot)?.date;
+    const target = availableRows.find((r) => r.slot === effectiveSlot)?.date;
     if (!target) {
       setError("Pick a valid slot for this day.");
       return;
     }
     const parsedAmount = Number(amount);
     startTransition(async () => {
-      const { error } = await createManualTopUp(country.country_code, target, slot, parsedAmount);
+      const { error } = await createManualTopUp(country.country_code, target, effectiveSlot, parsedAmount);
       if (error) {
         setError(error);
       } else {
@@ -810,7 +927,7 @@ function LiveProjectionCard({
             )}
             {availableRows.length > 0 && (
               <ReferenceLine
-                x={slot}
+                x={effectiveSlot}
                 stroke="#3b82f6"
                 strokeDasharray="2 3"
               />
@@ -843,54 +960,14 @@ function LiveProjectionCard({
             This day is in the past — swipe to today or later to add a top-up.
           </div>
         ) : (
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Slot</label>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedIndex > 0) {
-                    setSlot(availableRows[selectedIndex - 1].slot);
-                  } else if (dayOffset > 0) {
-                    setDayOffset((d) => d - 1);
-                  }
-                }}
-                disabled={selectedIndex <= 0 && dayOffset <= 0}
-                className="rounded-md px-2 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-                title="Previous slot"
-              >
-                ←
-              </button>
-              <span className="min-w-28 rounded-md border border-input bg-background px-2 py-1.5 text-center text-sm">
-                {availableRows[selectedIndex]?.slot} SGT · {availableRows[selectedIndex]?.date}
-                {availableRows[selectedIndex] && (
-                  <span className="ml-1 text-muted-foreground">
-                    (<LocalSlot
-                      countryCode={country.country_code}
-                      slot={availableRows[selectedIndex].slot}
-                      date={availableRows[selectedIndex].date}
-                    />)
-                  </span>
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedIndex < availableRows.length - 1) {
-                    setSlot(availableRows[selectedIndex + 1].slot);
-                  } else {
-                    setDayOffset((d) => Math.min(d + 1, 5));
-                  }
-                }}
-                disabled={selectedIndex >= availableRows.length - 1 && dayOffset >= 5}
-                className="rounded-md px-2 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-                title="Next slot"
-              >
-                →
-              </button>
-            </div>
-          </div>
+        <div className="flex flex-wrap items-start gap-3">
+          <ManualSlotPicker
+            countryCode={country.country_code}
+            dayOffset={dayOffset}
+            slot={effectiveSlot}
+            availableRows={availableRows}
+            onChange={pickSlot}
+          />
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">
               Amount ($)
@@ -907,7 +984,7 @@ function LiveProjectionCard({
           <button
             onClick={handleCreate}
             disabled={isPending || !amount}
-            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Add Top-Up
           </button>
@@ -1148,24 +1225,21 @@ function AcosScheduleCard({
     [manualTopUps, manualViewedDate]
   );
 
-  const [prevManualDayOffset, setPrevManualDayOffset] = useState(manualDayOffset);
-  if (prevManualDayOffset !== manualDayOffset) {
-    const movedBackward = manualDayOffset < prevManualDayOffset;
-    setPrevManualDayOffset(manualDayOffset);
-    const target = movedBackward
-      ? manualAvailableRows[manualAvailableRows.length - 1]
-      : manualAvailableRows[0];
-    if (target) setManualSlot(target.slot);
-  }
+  // The chosen slot if it's still open on the viewed day, else the next open one.
+  const effectiveManualSlot = manualAvailableRows.some((r) => r.slot === manualSlot)
+    ? manualSlot
+    : manualAvailableRows.find((r) => r.slot > manualSlot)?.slot ??
+      manualAvailableRows[0]?.slot ??
+      manualSlot;
 
-  const manualSelectedIndex = Math.max(
-    manualAvailableRows.findIndex((r) => r.slot === manualSlot),
-    0
-  );
+  function pickManualSlot(nextDayOffset: number, nextSlot: string) {
+    setManualDayOffset(nextDayOffset);
+    setManualSlot(nextSlot);
+  }
 
   function handleManualCreate() {
     if (!selectedManualBand) return;
-    const target = manualAvailableRows.find((r) => r.slot === manualSlot)?.date;
+    const target = manualAvailableRows.find((r) => r.slot === effectiveManualSlot)?.date;
     if (!target) {
       setManualError("Pick a valid slot for this day.");
       return;
@@ -1177,7 +1251,7 @@ function AcosScheduleCard({
         metric,
         selectedManualBand,
         target,
-        manualSlot,
+        effectiveManualSlot,
         parsedAmount
       );
       if (error) {
@@ -1516,7 +1590,7 @@ function AcosScheduleCard({
             This day is in the past — step to today or later to add a top-up.
           </div>
         ) : (
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-start gap-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">Band</label>
               <select
@@ -1532,56 +1606,13 @@ function AcosScheduleCard({
                 ))}
               </select>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Slot</label>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (manualSelectedIndex > 0) {
-                      setManualSlot(manualAvailableRows[manualSelectedIndex - 1].slot);
-                    } else if (manualDayOffset > 0) {
-                      setManualDayOffset((d) => d - 1);
-                    }
-                  }}
-                  disabled={manualSelectedIndex <= 0 && manualDayOffset <= 0}
-                  className="rounded-md px-2 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-                  title="Previous slot"
-                >
-                  ←
-                </button>
-                <span className="min-w-28 rounded-md border border-input bg-background px-2 py-1.5 text-center text-sm">
-                  {manualAvailableRows[manualSelectedIndex]?.slot} SGT ·{" "}
-                  {manualAvailableRows[manualSelectedIndex]?.date}
-                  {manualAvailableRows[manualSelectedIndex] && (
-                    <span className="ml-1 text-muted-foreground">
-                      (<LocalSlot
-                        countryCode={countryCode}
-                        slot={manualAvailableRows[manualSelectedIndex].slot}
-                        date={manualAvailableRows[manualSelectedIndex].date}
-                      />)
-                    </span>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (manualSelectedIndex < manualAvailableRows.length - 1) {
-                      setManualSlot(manualAvailableRows[manualSelectedIndex + 1].slot);
-                    } else {
-                      setManualDayOffset((d) => Math.min(d + 1, 5));
-                    }
-                  }}
-                  disabled={
-                    manualSelectedIndex >= manualAvailableRows.length - 1 && manualDayOffset >= 5
-                  }
-                  className="rounded-md px-2 py-1 text-xs font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-                  title="Next slot"
-                >
-                  →
-                </button>
-              </div>
-            </div>
+            <ManualSlotPicker
+              countryCode={countryCode}
+              dayOffset={manualDayOffset}
+              slot={effectiveManualSlot}
+              availableRows={manualAvailableRows}
+              onChange={pickManualSlot}
+            />
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
                 Amount ($)
@@ -1598,7 +1629,7 @@ function AcosScheduleCard({
             <button
               onClick={handleManualCreate}
               disabled={manualPending || !manualAmount || !selectedManualBand}
-              className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Add Top-Up
             </button>
