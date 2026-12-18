@@ -7,6 +7,8 @@
 export const TIERS = ["SS", "OS"] as const;
 export const TERMS = ["EXW", "FOB"] as const;
 export const MATERIALS = ["Wood", "Coco", "Other"] as const;
+/** Typed in the Factory cell for a SKU with no factory (the Export writes it), so it doesn't inherit the row above. */
+export const UNASSIGNED_FACTORY = "Unassigned";
 
 /** The per-SKU columns beyond the unit price. Fees are per unit, in RMB. */
 export interface ProductDetails {
@@ -167,10 +169,14 @@ export function parsePriceMatrix(matrix: unknown[][]): { rows: PriceSheetRow[]; 
   const seen = new Map<string, number>();
   let currentFactory = "";
 
+  let explicitUnassigned = false;
   for (let r = start; r < matrix.length; r++) {
     const row = matrix[r] ?? [];
     const factoryCell = String(row[cols.factory] ?? "").trim();
-    if (factoryCell) currentFactory = factoryCell;
+    if (factoryCell) {
+      explicitUnassigned = factoryCell.toLowerCase() === UNASSIGNED_FACTORY.toLowerCase();
+      currentFactory = explicitUnassigned ? "" : factoryCell;
+    }
     const sku = String(row[cols.sku] ?? "").trim();
     if (!sku) continue;
 
@@ -179,7 +185,7 @@ export function parsePriceMatrix(matrix: unknown[][]): { rows: PriceSheetRow[]; 
       warnings.push(`Row ${r + 1} (${sku}): "${row[cols.price]}" isn't a price — left blank.`);
       price = null;
     }
-    if (!currentFactory) warnings.push(`Row ${r + 1} (${sku}): no factory — will be Unassigned.`);
+    if (!currentFactory && !explicitUnassigned) warnings.push(`Row ${r + 1} (${sku}): no factory — will be Unassigned.`);
 
     const details: Record<string, string | number | null> = {};
     for (const [key, col] of detailCols) {

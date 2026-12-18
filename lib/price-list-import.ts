@@ -6,6 +6,7 @@
  * functions for client import (see CLAUDE.md → Server Actions).
  */
 import { FLEXIBILITY_OPTIONS } from "@/lib/price-list";
+import type { SyncInfo } from "@/lib/import-sync";
 
 export type ImportField = "low" | "ideal" | "high" | "flexibility" | "pcsPerSet" | "storageUsd";
 
@@ -67,6 +68,8 @@ export interface PriceListImportPreview {
   added: number;
   updated: number;
   unchanged: number;
+  /** Whether the file was exported from the page, and which SKUs' ranges importing it deletes. */
+  sync: SyncInfo;
 }
 
 const normalize = (s: unknown) =>
@@ -160,8 +163,14 @@ export function pricesInOrder(p: { low: number | null; ideal: number | null; hig
  * Reads a sheet (array of rows) into import rows. Finds the header row in the first 20 rows by
  * its SKU column, so a title line or two above the table is fine. Rows with a bad value are
  * reported in `errors` and left out of `rows` entirely, never half-imported.
+ *
+ * `blankClears` is for a file from the page's Export, which holds every current value: there a
+ * blank cell under a column the file has means "empty it", not "keep it".
  */
-export function parsePriceListMatrix(matrix: unknown[][]): {
+export function parsePriceListMatrix(
+  matrix: unknown[][],
+  { blankClears = false }: { blankClears?: boolean } = {}
+): {
   rows: PriceSheetRow[];
   errors: PriceSheetIssue[];
   warnings: PriceSheetIssue[];
@@ -191,7 +200,11 @@ export function parsePriceListMatrix(matrix: unknown[][]): {
   if (headerIdx === -1) return { rows: [], errors, warnings, columns: [], headerFound: false };
 
   const columns = IMPORT_COLUMNS.map((c) => c.key).filter((k): k is ImportField => k !== "sku" && colIndex.has(k));
-  const cell = (r: unknown[], key: ImportColumn["key"]) => (colIndex.has(key) ? r[colIndex.get(key)!] : undefined);
+  const cell = (r: unknown[], key: ImportColumn["key"]) => {
+    if (!colIndex.has(key)) return undefined;
+    const v = r[colIndex.get(key)!];
+    return blankClears && key !== "sku" && !cellText(v) ? CLEAR_WORD : v;
+  };
 
   const bySku = new Map<string, PriceSheetRow>();
   for (let i = headerIdx + 1; i < matrix.length; i++) {

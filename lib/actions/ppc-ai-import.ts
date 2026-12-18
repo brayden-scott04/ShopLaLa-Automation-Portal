@@ -8,6 +8,7 @@ import { getSession } from "@/lib/session";
 import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import { CANONICAL_SLOTS, MAX_SLOT_AMOUNT } from "@/lib/ppc-daily-cap-constants";
+import { dataSheetNames } from "@/lib/xlsx/export-marker";
 
 const SLOT_MINUTES = CANONICAL_SLOTS.map((s) => {
   const [h, m] = s.split(":").map(Number);
@@ -487,7 +488,7 @@ export async function analyzeScheduleImport(formData: FormData) {
   const detected: DetectedSheet[] = [];
   const sheetsNeedingAi: { sheetName: string; matrix: unknown[][] }[] = [];
 
-  for (const sheetName of workbook.SheetNames) {
+  for (const sheetName of dataSheetNames(workbook)) {
     const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
       header: 1,
       raw: true,

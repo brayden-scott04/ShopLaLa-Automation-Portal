@@ -35,8 +35,10 @@ import {
   SOURCING_TEMPLATE_SHEET,
   parseSourcingMatrix,
   requestKey,
+  sameRequest,
   type SourcingImportPreview,
 } from "@/lib/sourcing-import";
+import { planDeletes } from "@/lib/import-sync";
 
 // Supply Chain → Sourcing (the "新品寻源" prototype). Every table has RLS on with no policies, so
 // reads and writes both use the service client, after the same page-access check the layout.tsx
@@ -602,11 +604,13 @@ export async function importSourcingWorkbook(
 
 // ── Import products from Excel (the bulk new-product list) ───────────────────
 
-async function readImportSheet(formData: FormData): Promise<{ matrix: unknown[][] | null; error: string | null }> {
+type ReadSheet = { matrix: unknown[][]; workbook: XLSX.WorkBook; error: null } | { matrix: null; workbook: null; error: string };
+
+async function readImportSheet(formData: FormData): Promise<ReadSheet> {
   const t = await getT();
   const file = formData.get("file");
-  if (!(file instanceof File)) return { matrix: null, error: t("sourcing.errors.importNoFile") };
-  if (file.size > 5_000_000) return { matrix: null, error: t("sourcing.errors.importTooLarge") };
+  if (!(file instanceof File)) return { matrix: null, workbook: null, error: t("sourcing.errors.importNoFile") };
+  if (file.size > 5_000_000) return { matrix: null, workbook: null, error: t("sourcing.errors.importTooLarge") };
   try {
     const workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
     // Prefer the template's own sheet, so the "Example" sheet (or a reordered workbook) is never read.
@@ -626,42 +630,74 @@ async function readImportSheet(formData: FormData): Promise<{ matrix: unknown[][
       cellObj.t = "s";
     }
     const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null }) as unknown[][];
-    return { matrix, error: null };
+    return { matrix, workbook, error: null };
   } catch {
-    return { matrix: null, error: t("sourcing.errors.importUnreadable") };
+    return { matrix: null, workbook: null, error: t("sourcing.errors.importUnreadable") };
   }
 }
 
+const ACTIVE_STAGES: SourcingStage[] = ["pending", "found"];
+
 async function planSourcingImport(formData: FormData): Promise<Result<SourcingImportPreview>> {
-  const { matrix, error: readError } = await readImportSheet(formData);
+  const { matrix, workbook, error: readError } = await readImportSheet(formData);
   if (!matrix) return { data: null, error: readError };
   const t = await getT();
 
   const parsed = parseSourcingMatrix(matrix);
   if (!parsed.headerFound) return { data: null, error: t("sourcing.errors.importNoHeader") };
-  if (!parsed.rows.length && !parsed.errors.length && !parsed.duplicates.length) {
+
+  const { data: existing, error: dbError } = await createServiceClient()
+    .from("sourcing_products")
+    .select("id, name, description, refs, sku, priority, stage")
+    .range(0, 9999);
+  if (dbError) return { data: null, error: dbError.message };
+  const byId = new Map((existing ?? []).map((p) => [p.id as string, p]));
+  const active = (existing ?? []).filter((p) => ACTIVE_STAGES.includes(p.stage));
+
+  // An exported file is the new truth: products it held that are no longer in it get deleted.
+  const sync = planDeletes(workbook, "sourcing", parsed.idsInFile, new Map(active.map((p) => [p.id as string, p.name as string])));
+  if (!parsed.rows.length && !parsed.errors.length && !parsed.duplicates.length && !sync.deletes.length) {
     return { data: null, error: t("sourcing.errors.importNoRows") };
   }
 
-  // Skip rows that repeat a product still being worked on, so uploading the same file twice
+  // Skip new rows that repeat a product still being worked on, so uploading the same file twice
   // doesn't double everything. History is left out on purpose: re-requesting an archived product
   // is a legitimate new request.
-  const { data: existing, error: dbError } = await createServiceClient()
-    .from("sourcing_products")
-    .select("name, description, stage")
-    .in("stage", ["pending", "found"]);
-  if (dbError) return { data: null, error: dbError.message };
   const existingKeys = new Set<string>();
   const existingNames = new Set<string>();
-  for (const p of existing ?? []) {
+  for (const p of active) {
     existingKeys.add(requestKey(p.name, p.description));
     existingNames.add(requestKey(p.name, ""));
   }
 
   const rows: SourcingImportPreview["rows"] = [];
+  const updates: SourcingImportPreview["updates"] = [];
+  const errors = [...parsed.errors];
   const duplicates = [...parsed.duplicates];
   const warnings = [...parsed.warnings];
+  let unchanged = 0;
   for (const row of parsed.rows) {
+    if (row.id) {
+      const product = byId.get(row.id);
+      if (!product) {
+        errors.push({ line: row.line, name: row.name, message: t("sourcing.errors.importIdNotFound") });
+      } else if (!ACTIVE_STAGES.includes(product.stage)) {
+        errors.push({ line: row.line, name: row.name, message: t("sourcing.errors.importIdArchived") });
+      } else if (
+        sameRequest(row, {
+          name: product.name,
+          description: product.description ?? "",
+          refs: sanitizeRefs(product.refs),
+          sku: product.sku ?? "",
+          priority: product.priority,
+        })
+      ) {
+        unchanged++;
+      } else {
+        updates.push(row);
+      }
+      continue;
+    }
     if (existingKeys.has(requestKey(row.name, row.description))) {
       duplicates.push({ line: row.line, name: row.name, message: t("sourcing.errors.importDuplicate") });
       continue;
@@ -671,9 +707,10 @@ async function planSourcingImport(formData: FormData): Promise<Result<SourcingIm
     }
     rows.push(row);
   }
+  errors.sort((a, b) => a.line - b.line);
   duplicates.sort((a, b) => a.line - b.line);
   warnings.sort((a, b) => a.line - b.line);
-  return { data: { rows, errors: parsed.errors, duplicates, warnings }, error: null };
+  return { data: { rows, updates, unchanged, sync, errors, duplicates, warnings }, error: null };
 }
 
 /** Reads an uploaded sheet and reports what importing it would add. Writes nothing. */
@@ -685,19 +722,42 @@ export async function previewSourcingImport(formData: FormData): Promise<Result<
 
 /**
  * Imports the same file the preview read. Re-parses it rather than trusting rows from the
- * browser, so the server's validation is the one that counts. Only ever inserts new products;
- * never updates or deletes.
+ * browser, so the server's validation is the one that counts. New rows are inserted, rows with a
+ * Portal ID update their product, and, for a file exported from the page, products removed from
+ * it are deleted (with their factories, quotes and photos). History is never changed.
  */
-export async function importSourcingRequests(formData: FormData): Promise<Result<{ added: number; skipped: number }>> {
+export async function importSourcingRequests(
+  formData: FormData
+): Promise<Result<{ added: number; updated: number; deleted: number; skipped: number }>> {
   const { session, error } = await requirePageEdit();
   if (!session) return { data: null, error };
 
   const planned = await planSourcingImport(formData);
   if (!planned.data) return { data: null, error: planned.error };
-  const { rows, errors, duplicates } = planned.data;
-  if (!rows.length) return { data: null, error: (await getT())("sourcing.errors.importNothing") };
+  const { rows, updates, sync, errors, duplicates } = planned.data;
+  if (!rows.length && !updates.length && !sync.deletes.length) {
+    return { data: null, error: (await getT())("sourcing.errors.importNothing") };
+  }
 
+  const service = createServiceClient();
   const stamp = now();
+  for (const r of updates) {
+    const { error: dbError } = await service
+      .from("sourcing_products")
+      .update({
+        name: r.name,
+        description: r.description,
+        refs: sanitizeRefs(r.refs),
+        sku: r.sku,
+        priority: r.priority,
+        updated_at: stamp,
+        updated_by: session.username,
+      })
+      .eq("id", r.id!)
+      .in("stage", ACTIVE_STAGES);
+    if (dbError) return { data: null, error: dbError.message };
+  }
+
   const inserts = rows.map((r) => ({
     name: r.name,
     description: r.description,
@@ -709,8 +769,24 @@ export async function importSourcingRequests(formData: FormData): Promise<Result
     updated_at: stamp,
     updated_by: session.username,
   }));
-  // One insert: a single statement is all-or-nothing, so a failure never leaves half a file imported.
-  const { error: dbError } = await createServiceClient().from("sourcing_products").insert(inserts);
-  if (dbError) return { data: null, error: dbError.message };
-  return { data: { added: rows.length, skipped: errors.length + duplicates.length }, error: null };
+  // One insert: a single statement is all-or-nothing, so a failure never inserts half the new rows.
+  if (inserts.length) {
+    const { error: dbError } = await service.from("sourcing_products").insert(inserts);
+    if (dbError) return { data: null, error: dbError.message };
+  }
+
+  const deleteIds = sync.deletes.map((d) => d.key);
+  for (let i = 0; i < deleteIds.length; i += 200) {
+    const { error: dbError } = await service
+      .from("sourcing_products")
+      .delete()
+      .in("id", deleteIds.slice(i, i + 200))
+      .in("stage", ACTIVE_STAGES);
+    if (dbError) return { data: null, error: dbError.message };
+  }
+
+  return {
+    data: { added: rows.length, updated: updates.length, deleted: deleteIds.length, skipped: errors.length + duplicates.length },
+    error: null,
+  };
 }

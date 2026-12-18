@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ALERT_STATUSES, type AlertStatus } from "@/lib/fba-fee-tracker-constants";
 import {
+  IMAGE_TARGET,
   MAX_COMMENT_LENGTH,
   type ListingAlert,
   type ListingDetail,
@@ -276,8 +277,12 @@ export async function updateListingAlertStatus(
 }
 
 export interface BulkNotesResult {
-  /** SKUs whose notes were written. */
+  /** SKUs whose notes were written (or would be, on a preview). */
   updated: number;
+  /** SKUs whose values already match, left alone. */
+  unchanged: number;
+  /** True when nothing was written: formData "dryRun" = "1". */
+  dryRun: boolean;
   /** Which of Videos / Related videos / Expected images the file had. */
   columns: string[];
   /** SKUs in the file that Listing Score doesn't track (not an NA Master List SKU, or not synced yet). */
@@ -311,6 +316,11 @@ function noteColumnFor(header: string): NoteColumn | "sku" | null {
  * the Listing Score Excel export already has them. Only the columns present
  * are written: a file with just SKU + Videos leaves expected images and every
  * other note alone. A blank cell under a present column clears that value.
+ *
+ * With formData "dryRun" = "1" it only reports what it would do (the preview).
+ * Rows that match what's stored are left alone, so the page's export can be
+ * uploaded back as it is: it shows the default expected images (IMAGE_TARGET)
+ * for SKUs with none set, which counts as unchanged.
  */
 export async function bulkImportListingNotes(
   formData: FormData
@@ -421,9 +431,40 @@ export async function bulkImportListingNotes(
     else bySku.set(sku, record); // A SKU listed twice: the last row wins.
   }
 
+  const stored = await selectAll<Pick<ListingNotes, "sku" | NoteColumn>>((from, to) =>
+    client
+      .from("listing_score_notes")
+      .select("sku, videos, related_videos, expected_images")
+      .eq("country_code", COUNTRY)
+      .order("sku")
+      .range(from, to)
+      .returns<Pick<ListingNotes, "sku" | NoteColumn>[]>()
+  );
+  if (stored.error) return { data: null, error: stored.error };
+  const storedBySku = new Map(stored.data.map((n) => [n.sku, n]));
+  const sameAsStored = (record: Record<string, unknown>) => {
+    const prior = storedBySku.get(record.sku as string);
+    return cols.every(({ col }) => {
+      const now = record[col] ?? null;
+      const was = prior?.[col] ?? null;
+      if (col === "expected_images") return (now ?? IMAGE_TARGET) === (was ?? IMAGE_TARGET);
+      return now === was;
+    });
+  };
+
   // Every record has the same keys, so PostgREST's upsert updates only these columns
   // on existing rows and leaves comment / launch by / launch date untouched.
-  const rows = [...bySku.values()];
+  const all = [...bySku.values()];
+  const rows = all.filter((r) => !sameAsStored(r));
+  const summary = {
+    updated: rows.length,
+    unchanged: all.length - rows.length,
+    columns: cols.map((c) => NOTE_COLUMN_LABELS[c.col]),
+    unknownSkus,
+    invalid,
+  };
+  if (formData.get("dryRun") === "1") return { data: { ...summary, dryRun: true }, error: null };
+
   const service = createServiceClient();
   for (let i = 0; i < rows.length; i += 500) {
     const { error: dbError } = await service
@@ -432,13 +473,5 @@ export async function bulkImportListingNotes(
     if (dbError) return { data: null, error: dbError.message };
   }
 
-  return {
-    data: {
-      updated: rows.length,
-      columns: cols.map((c) => NOTE_COLUMN_LABELS[c.col]),
-      unknownSkus,
-      invalid,
-    },
-    error: null,
-  };
+  return { data: { ...summary, dryRun: false }, error: null };
 }

@@ -7,6 +7,7 @@
  * functions for client import (see CLAUDE.md → Server Actions).
  */
 import { NAME_MAX, TEXT_MAX, type SourcingRef } from "@/lib/sourcing-constants";
+import type { SyncInfo } from "@/lib/import-sync";
 
 export type SourcingImportKey = "name" | "description" | "link1" | "link2" | "link3" | "sku" | "priority";
 
@@ -88,6 +89,14 @@ export const SOURCING_IMPORT_COLUMNS: SourcingImportColumn[] = [
   },
 ];
 
+/**
+ * Only in the page's Export (lib/xlsx/exports.ts): the product's id, so an edited row updates
+ * that product and a removed one deletes it, and its stage, for reference (never read).
+ */
+export const SOURCING_ID_HEADER = "Portal ID";
+export const SOURCING_STAGE_HEADER = "Stage";
+const ID_ALIASES = [SOURCING_ID_HEADER, "id", "productid"];
+
 export const SOURCING_TEMPLATE_SHEET = "Product Requests";
 export const SOURCING_TEMPLATE_FILENAME = "sourcing-requests-template.xlsx";
 export const SOURCING_MAX_IMPORT_ROWS = 500;
@@ -96,6 +105,8 @@ export const DEFAULT_PRIORITY = 3;
 export interface SourcingSheetRow {
   /** 1-based spreadsheet row, for messages. */
   line: number;
+  /** The Portal ID cell: an existing product to update. Null for a new request. */
+  id: string | null;
   name: string;
   description: string;
   refs: SourcingRef[];
@@ -112,6 +123,12 @@ export interface SourcingSheetIssue {
 export interface SourcingImportPreview {
   /** Requests that will be created. */
   rows: SourcingSheetRow[];
+  /** Existing products (by Portal ID) whose name, requirements, links, SKU or priority change. */
+  updates: SourcingSheetRow[];
+  /** Rows with a Portal ID that match their product exactly. */
+  unchanged: number;
+  /** Whether the file was exported from the page, and what importing it deletes. */
+  sync: SyncInfo;
   /** Rows that will be skipped because of a bad or missing value. */
   errors: SourcingSheetIssue[];
   /** Rows skipped because the same request (name + requirements) already exists or repeats in the file. */
@@ -172,17 +189,27 @@ export function requestKey(name: string, description: string): string {
  * its Product Name column, so a title line above the table is fine. A row with a bad value is
  * reported in `errors` and left out entirely, never half-imported.
  */
-export function parseSourcingMatrix(matrix: unknown[][]): SourcingImportPreview & { headerFound: boolean } {
+export function parseSourcingMatrix(matrix: unknown[][]): {
+  rows: SourcingSheetRow[];
+  errors: SourcingSheetIssue[];
+  duplicates: SourcingSheetIssue[];
+  warnings: SourcingSheetIssue[];
+  /** Every Portal ID in the file, including rows skipped for an error, so none of them reads as deleted. */
+  idsInFile: string[];
+  headerFound: boolean;
+} {
+  type Key = SourcingImportKey | "id";
   const errors: SourcingSheetIssue[] = [];
   const warnings: SourcingSheetIssue[] = [];
   const duplicates: SourcingSheetIssue[] = [];
-  const byAlias = new Map<string, SourcingImportKey>();
+  const byAlias = new Map<string, Key>();
   for (const c of SOURCING_IMPORT_COLUMNS) for (const a of [c.header, ...c.aliases]) byAlias.set(normalizeHeader(a), c.key);
+  for (const a of ID_ALIASES) byAlias.set(normalizeHeader(a), "id");
 
   let headerIdx = -1;
-  const colIndex = new Map<SourcingImportKey, number>();
+  const colIndex = new Map<Key, number>();
   for (let i = 0; i < Math.min(matrix.length, 20); i++) {
-    const found = new Map<SourcingImportKey, number>();
+    const found = new Map<Key, number>();
     (matrix[i] ?? []).forEach((cell, j) => {
       const key = byAlias.get(normalizeHeader(cell));
       if (key && !found.has(key)) found.set(key, j);
@@ -193,11 +220,15 @@ export function parseSourcingMatrix(matrix: unknown[][]): SourcingImportPreview 
       break;
     }
   }
-  if (headerIdx === -1) return { rows: [], errors, warnings, duplicates, headerFound: false };
+  if (headerIdx === -1) return { rows: [], errors, warnings, duplicates, idsInFile: [], headerFound: false };
 
-  const cell = (r: unknown[], key: SourcingImportKey) => (colIndex.has(key) ? r[colIndex.get(key)!] : undefined);
+  const cell = (r: unknown[], key: Key) => (colIndex.has(key) ? r[colIndex.get(key)!] : undefined);
   const seen = new Map<string, number>();
+  const seenIds = new Map<string, number>();
   const rows: SourcingSheetRow[] = [];
+  const idsInFile = new Set<string>();
+  let added = 0;
+  let capped = false;
 
   for (let i = headerIdx + 1; i < matrix.length; i++) {
     const r = matrix[i] ?? [];
@@ -205,14 +236,20 @@ export function parseSourcingMatrix(matrix: unknown[][]): SourcingImportPreview 
     // Only our own columns count, so the legend beside the template's table never trips this.
     if (![...colIndex.values()].some((j) => cellText(r[j]))) continue;
 
+    const id = cellText(cell(r, "id")) || null;
+    if (id) idsInFile.add(id);
+    // Past the cap only rows with a Portal ID are read: stopping part-way through an export's
+    // existing rows would make the rest look deleted.
+    if (!id && capped) continue;
     const name = cellText(cell(r, "name")).replace(/\s+/g, " ");
     const description = cellText(cell(r, "description"));
     const label = name || null;
     const problems: string[] = [];
 
+    // An existing product (with a Portal ID) only needs a name, the same as editing it on the page.
     if (!name) problems.push("Product Name is empty");
     else if (name.length > NAME_MAX) problems.push(`Product Name is longer than ${NAME_MAX} characters`);
-    if (!description) problems.push("Requirements is empty");
+    if (!description && !id) problems.push("Requirements is empty");
     else if (description.length > TEXT_MAX) problems.push(`Requirements is longer than ${TEXT_MAX} characters`);
 
     const refs: SourcingRef[] = [];
@@ -221,7 +258,7 @@ export function parseSourcingMatrix(matrix: unknown[][]): SourcingImportPreview 
       if (parsed === null) problems.push(`${label} has no link (it must start with http:// or https://)`);
       else refs.push(...parsed);
     }
-    if (!refs.length && !problems.some((p) => p.startsWith("Amazon Link"))) {
+    if (!refs.length && !id && !problems.some((p) => p.startsWith("Amazon Link"))) {
       problems.push("Add at least one Amazon link (a reference image can be added from Edit after importing, but the row needs a link)");
     }
 
@@ -235,20 +272,53 @@ export function parseSourcingMatrix(matrix: unknown[][]): SourcingImportPreview 
       continue;
     }
 
-    const key = requestKey(name, description);
-    if (seen.has(key)) {
-      duplicates.push({ line, name, message: `Same request as row ${seen.get(key)} in this file` });
-      continue;
+    if (id) {
+      if (seenIds.has(id)) {
+        errors.push({
+          line,
+          name: label,
+          message: `Same Portal ID as row ${seenIds.get(id)}. Clear the Portal ID cell to add this row as a new product`,
+        });
+        continue;
+      }
+      seenIds.set(id, line);
+    } else {
+      const key = requestKey(name, description);
+      if (seen.has(key)) {
+        duplicates.push({ line, name, message: `Same request as row ${seen.get(key)} in this file` });
+        continue;
+      }
+      seen.set(key, line);
     }
-    seen.set(key, line);
 
     if (refs.length > 20) warnings.push({ line, name, message: "More than 20 links; only the first 20 are kept" });
-    rows.push({ line, name, description, refs: refs.slice(0, 20), sku, priority: priority.value! });
-    if (rows.length >= SOURCING_MAX_IMPORT_ROWS) {
-      warnings.push({ line, name: null, message: `Only the first ${SOURCING_MAX_IMPORT_ROWS} requests are read; upload the rest in another file` });
-      break;
+    rows.push({ line, id, name, description, refs: refs.slice(0, 20), sku, priority: priority.value! });
+    if (!id && ++added >= SOURCING_MAX_IMPORT_ROWS && !capped) {
+      capped = true;
+      warnings.push({ line, name: null, message: `Only the first ${SOURCING_MAX_IMPORT_ROWS} new requests are read; upload the rest in another file` });
     }
   }
 
-  return { rows, errors, warnings, duplicates, headerFound: true };
+  return { rows, errors, warnings, duplicates, idsInFile: [...idsInFile], headerFound: true };
+}
+
+/** A product's request fields as an export writes them, for the change check. */
+export function sameRequest(
+  a: Pick<SourcingSheetRow, "name" | "description" | "refs" | "sku" | "priority">,
+  b: Pick<SourcingSheetRow, "name" | "description" | "refs" | "sku" | "priority">
+): boolean {
+  const refs = (r: SourcingRef[]) => JSON.stringify(r.map((x) => [x.url, x.note.trim()]));
+  return (
+    a.name.trim() === b.name.trim() &&
+    a.description.replace(/\r\n?/g, "\n").trim() === b.description.replace(/\r\n?/g, "\n").trim() &&
+    refs(a.refs) === refs(b.refs) &&
+    (a.sku.trim() || "/") === (b.sku.trim() || "/") &&
+    a.priority === b.priority
+  );
+}
+
+/** One product's links as the export's three link cells; any beyond the third share the last cell. */
+export function linkCells(refs: SourcingRef[]): [string, string, string] {
+  const one = (r: SourcingRef) => (r.note ? `${r.url} ${r.note}` : r.url);
+  return [refs[0] ? one(refs[0]) : "", refs[1] ? one(refs[1]) : "", refs.slice(2).map(one).join("\n")];
 }

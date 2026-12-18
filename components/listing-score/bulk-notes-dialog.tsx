@@ -46,7 +46,8 @@ export function BulkNotesDialog({
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  function run() {
+  /** A preview first (dryRun), then the same input again to apply it. */
+  function run(apply: boolean) {
     const form = new FormData();
     if (mode === "file") {
       if (!file) return setError("Choose a file first");
@@ -54,6 +55,7 @@ export function BulkNotesDialog({
     } else {
       form.set("text", text);
     }
+    if (!apply) form.set("dryRun", "1");
     setError(null);
     startTransition(async () => {
       const { data, error } = await bulkImportListingNotes(form);
@@ -62,9 +64,10 @@ export function BulkNotesDialog({
         return;
       }
       setResult(data);
-      if (data.updated > 0) onImported();
+      if (!data.dryRun && data.updated > 0) onImported();
     });
   }
+  const previewing = result?.dryRun === true;
 
   return (
     <Dialog
@@ -88,16 +91,25 @@ export function BulkNotesDialog({
         <DialogBody className="space-y-3">
           {result ? (
             <div className="space-y-3">
-              <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-                <span>
-                  Updated <b>{result.updated}</b> SKU{result.updated === 1 ? "" : "s"} ({result.columns.join(", ")}).
-                </span>
-              </div>
+              {previewing ? (
+                <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
+                  Will update <b>{result.updated}</b> SKU{result.updated === 1 ? "" : "s"} ({result.columns.join(", ")}).{" "}
+                  {result.unchanged} already match and stay as they are. Nothing is saved until you apply.
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                  <span>
+                    Updated <b>{result.updated}</b> SKU{result.updated === 1 ? "" : "s"} ({result.columns.join(", ")}).
+                    {result.unchanged > 0 && ` ${result.unchanged} unchanged.`}
+                  </span>
+                </div>
+              )}
               {result.invalid.length > 0 && (
                 <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs">
                   <p className="mb-1 font-medium text-red-700 dark:text-red-400">
-                    {result.invalid.length} row{result.invalid.length === 1 ? "" : "s"} skipped for a bad value:
+                    {result.invalid.length} row{result.invalid.length === 1 ? "" : "s"} {previewing ? "will be" : ""} skipped
+                    for a bad value:
                   </p>
                   <ul className="max-h-32 list-disc space-y-0.5 overflow-y-auto pl-4">
                     {result.invalid.map((m) => (
@@ -160,7 +172,16 @@ export function BulkNotesDialog({
         </DialogBody>
 
         <DialogFooter>
-          {result ? (
+          {previewing ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setResult(null)} disabled={pending}>
+                Back
+              </Button>
+              <Button size="sm" onClick={() => run(true)} disabled={pending || result.updated === 0}>
+                <Upload /> {pending ? "Saving…" : result.updated === 0 ? "Nothing to change" : `Apply ${result.updated} change${result.updated === 1 ? "" : "s"}`}
+              </Button>
+            </>
+          ) : result ? (
             <>
               <Button variant="ghost" size="sm" onClick={reset}>
                 Import more
@@ -170,8 +191,8 @@ export function BulkNotesDialog({
           ) : (
             <>
               <DialogClose className="rounded-md px-3 py-1.5 text-sm font-medium hover:bg-accent">Cancel</DialogClose>
-              <Button size="sm" onClick={run} disabled={pending || (mode === "paste" ? !text.trim() : !file)}>
-                <Upload /> {pending ? "Importing…" : "Import"}
+              <Button size="sm" onClick={() => run(false)} disabled={pending || (mode === "paste" ? !text.trim() : !file)}>
+                <Upload /> {pending ? "Reading…" : "Preview"}
               </Button>
             </>
           )}

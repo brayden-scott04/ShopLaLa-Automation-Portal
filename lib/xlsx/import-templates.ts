@@ -280,3 +280,8 @@ export function importTemplateEntry(kind: ImportTemplateKind) {
     build: (params: URLSearchParams) => buildImportTemplate(e.spec(params)),
   };
 }
+
+/** A page's template spec, for its Export (lib/xlsx/exports.ts) to reuse the same columns. */
+export function importTemplateSpec(kind: ImportTemplateKind, params = new URLSearchParams()): TemplateSpec {
+  return ENTRIES[kind].spec(params);
+}

@@ -30,6 +30,8 @@ import {
   type PriceSheetRow,
 } from "@/lib/price-list-import";
 import type { PricePlan } from "@/lib/actions/price-change-plans";
+import { NOT_AN_EXPORT, planDeletes } from "@/lib/import-sync";
+import { readExportMarker } from "@/lib/xlsx/export-marker";
 
 type Result<T> = { data: T | null; error: string | null };
 
@@ -474,18 +476,21 @@ function mergeRow(
   const storage = pick(row.storageUsd, prior.storage);
 
   const touchesPrices = row.low !== undefined || row.ideal !== undefined || row.high !== undefined;
+  const movesPrices = low !== prior.low || ideal !== prior.ideal || high !== prior.high;
   // Only refuse what this row causes: 8 sheet-imported rows are already out of order, and a file
-  // that only sets their storage shouldn't fail on that.
+  // that only sets their storage (or an export that leaves their prices as they are) shouldn't fail on that.
   const error =
-    touchesPrices && !pricesInOrder({ low, ideal, high })
+    touchesPrices && movesPrices && !pricesInOrder({ low, ideal, high })
       ? `Prices would be out of order: Low ${usd(low)}, Ideal ${usd(ideal)}, High ${usd(high)}`
       : null;
 
   const rangeChanged = existing
     ? low !== prior.low || ideal !== prior.ideal || high !== prior.high
     : low !== null || ideal !== null || high !== null;
+  // A new SKU with nothing set (an exported Master List SKU that still has no range) writes nothing.
+  const empty = [low, ideal, high, flexibility, pcs, storage].every((v) => v === null);
   const changed =
-    !existing ||
+    (!existing && !empty) ||
     rangeChanged ||
     flexibility !== prior.flexibility ||
     pcs !== prior.pcs ||
@@ -523,32 +528,54 @@ async function loadStoredRanges(skus: string[]): Promise<{ data: Map<string, Sto
   return { data: out, error: null };
 }
 
-async function readSheet(formData: FormData): Promise<{ matrix: unknown[][] | null; error: string | null }> {
+type ReadSheet = { matrix: unknown[][]; workbook: XLSX.WorkBook; error: null } | { matrix: null; workbook: null; error: string };
+
+async function readSheet(formData: FormData): Promise<ReadSheet> {
   const file = formData.get("file");
-  if (!(file instanceof File)) return { matrix: null, error: "No file provided" };
-  if (file.size > 5_000_000) return { matrix: null, error: "File too large (max 5MB)" };
+  if (!(file instanceof File)) return { matrix: null, workbook: null, error: "No file provided" };
+  if (file.size > 5_000_000) return { matrix: null, workbook: null, error: "File too large (max 5MB)" };
   try {
     const workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
     // Prefer the template's own sheet, so a reordered workbook still reads the right tab.
     const name = workbook.SheetNames.find((n) => n.trim().toLowerCase() === TEMPLATE_SHEET.toLowerCase()) ?? workbook.SheetNames[0];
     const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, raw: true, defval: null }) as unknown[][];
-    return { matrix, error: null };
+    return { matrix, workbook, error: null };
   } catch {
-    return { matrix: null, error: "Couldn't read this file. Make sure it's an Excel (.xlsx) or CSV file." };
+    return { matrix: null, workbook: null, error: "Couldn't read this file. Make sure it's an Excel (.xlsx) or CSV file." };
   }
+}
+
+/** Every SKU with a range row, for working out what an exported file deletes. */
+async function allRangeSkus(): Promise<{ data: Set<string>; error: string | null }> {
+  const service = createServiceClient();
+  const res = await selectAll<{ sku: string }>((from, to) =>
+    service.from("sku_price_ranges").select("sku").order("sku").range(from, to)
+  );
+  return { data: new Set(res.data.map((r) => r.sku)), error: res.error };
 }
 
 type PlannedImport = PriceListImportPreview & { writes: MergedRange[] };
 
 async function planImport(formData: FormData, username: string): Promise<Result<PlannedImport>> {
-  const { matrix, error: readError } = await readSheet(formData);
+  const { matrix, workbook, error: readError } = await readSheet(formData);
   if (!matrix) return { data: null, error: readError };
 
-  const parsed = parsePriceListMatrix(matrix);
+  // A file from the page's Export is the new truth: blank cells clear, removed SKUs are deleted.
+  const exported = readExportMarker(workbook, "price-list") !== null;
+  const parsed = parsePriceListMatrix(matrix, { blankClears: exported });
   if (!parsed.headerFound) {
     return { data: null, error: 'Couldn\'t find a "SKU" column header. Use the template from "Download template".' };
   }
-  if (parsed.rows.length === 0 && parsed.errors.length === 0) {
+
+  let sync = NOT_AN_EXPORT;
+  if (exported) {
+    const ranged = await allRangeSkus();
+    if (ranged.error) return { data: null, error: ranged.error };
+    // Rows skipped for a bad value still count as present, so they're never deleted.
+    const inFile = [...parsed.rows.map((r) => r.sku), ...parsed.errors.flatMap((e) => (e.sku ? [e.sku] : []))];
+    sync = planDeletes(workbook, "price-list", inFile, ranged.data);
+  }
+  if (parsed.rows.length === 0 && parsed.errors.length === 0 && sync.deletes.length === 0) {
     return { data: null, error: "The file has no SKU rows under the header." };
   }
 
@@ -570,15 +597,15 @@ async function planImport(formData: FormData, username: string): Promise<Result<
       continue;
     }
     rows.push(row);
-    if (!existing) added++;
-    else if (changed) updated++;
-    else unchanged++;
+    if (!changed) unchanged++;
+    else if (!existing) added++;
+    else updated++;
     if (changed) writes.push(merged);
   }
   errors.sort((a, b) => a.line - b.line);
 
   return {
-    data: { rows, errors, warnings: parsed.warnings, columns: parsed.columns, added, updated, unchanged, writes },
+    data: { rows, errors, warnings: parsed.warnings, columns: parsed.columns, added, updated, unchanged, sync, writes },
     error: null,
   };
 }
@@ -599,10 +626,13 @@ export async function previewPriceListImport(formData: FormData): Promise<Result
 
 /**
  * Imports the same file the preview read. Re-parses it rather than trusting rows from the
- * browser, so the server's validation is the one that counts. Upserts by SKU, never deletes; a
- * blank cell keeps the stored value and "clear" empties it.
+ * browser, so the server's validation is the one that counts. Upserts by SKU; a blank cell keeps
+ * the stored value and "clear" empties it. A file from the page's Export is the new truth
+ * instead: blank cells clear, and SKUs removed from it lose their range row.
  */
-export async function importPriceList(formData: FormData): Promise<Result<{ written: number; skipped: number }>> {
+export async function importPriceList(
+  formData: FormData
+): Promise<Result<{ written: number; deleted: number; skipped: number }>> {
   const { session, error } = await requirePageAccess();
   if (error) return { data: null, error };
   const denied = await requireItemEdit("marketOps", "price-list");
@@ -610,7 +640,7 @@ export async function importPriceList(formData: FormData): Promise<Result<{ writ
 
   const res = await planImport(formData, session!.username);
   if (!res.data) return { data: null, error: res.error };
-  const { writes, errors } = res.data;
+  const { writes, errors, sync } = res.data;
 
   const service = createServiceClient();
   const now = new Date().toISOString();
@@ -621,7 +651,13 @@ export async function importPriceList(formData: FormData): Promise<Result<{ writ
       return { data: null, error: `Stopped after ${i} rows: ${writeError.message}` };
     }
   }
-  return { data: { written: writes.length, skipped: errors.length }, error: null };
+
+  const deleteSkus = sync.deletes.map((d) => d.key);
+  for (let i = 0; i < deleteSkus.length; i += 200) {
+    const { error: deleteError } = await service.from("sku_price_ranges").delete().in("sku", deleteSkus.slice(i, i + 200));
+    if (deleteError) return { data: null, error: `Saved the changes, but stopped deleting: ${deleteError.message}` };
+  }
+  return { data: { written: writes.length, deleted: deleteSkus.length, skipped: errors.length }, error: null };
 }
 
 export type NewSkuInput = { sku: string } & Partial<Record<ImportField, string>>;

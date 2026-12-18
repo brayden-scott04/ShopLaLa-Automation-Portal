@@ -42,6 +42,8 @@ import {
 import { analyzeBulkPriceImport, type DetectedPriceImportSheet } from "@/lib/actions/price-plan-import";
 import { useCanEdit } from "@/components/item-access";
 import { TemplateHint } from "@/components/download-template-button";
+import { ExportButton } from "@/components/import-export/export-button";
+import { PlanSyncSheet } from "./plan-sync-sheet";
 import type { MarketplaceCode, SkuDetail, PricingResult } from "@/lib/amazon/sp-api";
 import { MARKETPLACES, marketplacesByRegion, formatMoney } from "@/lib/amazon/marketplaces";
 
@@ -102,6 +104,7 @@ export default function PriceChangePlansPage() {
   const [error, setError] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [bulkSheetOpen, setBulkSheetOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [editPlan, setEditPlan] = useState<PricePlan | null>(null);
   const [cancelIds, setCancelIds] = useState<string[] | null>(null);
   const [stepPlan, setStepPlan] = useState<PricePlan | null>(null);
@@ -189,13 +192,21 @@ export default function PriceChangePlansPage() {
                   this page only defines the plan and shows progress.
                 </CardDescription>
               </div>
-              <div className={canEdit ? "flex flex-col gap-2 sm:flex-row" : "hidden"}>
-                <Button variant="outline" onClick={() => setBulkSheetOpen(true)} className="w-full sm:w-auto">
-                  + Bulk Plan
-                </Button>
-                <Button onClick={() => setSheetOpen(true)} className="w-full sm:w-auto">
-                  + New Plan
-                </Button>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <ExportButton kind="price-change-plans" className="w-full sm:w-auto" />
+                {canEdit && (
+                  <>
+                    <Button variant="outline" onClick={() => setSyncOpen(true)} className="w-full sm:w-auto">
+                      Import changes
+                    </Button>
+                    <Button variant="outline" onClick={() => setBulkSheetOpen(true)} className="w-full sm:w-auto">
+                      + Bulk Plan
+                    </Button>
+                    <Button onClick={() => setSheetOpen(true)} className="w-full sm:w-auto">
+                      + New Plan
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
           </CardHeader>
@@ -235,6 +246,14 @@ export default function PriceChangePlansPage() {
         }}
       />
 
+      <PlanSyncSheet
+        open={syncOpen}
+        onOpenChange={setSyncOpen}
+        onApplied={(message) => {
+          setNotice(message);
+          reloadPlans();
+        }}
+      />
       <NewBulkPricePlanSheet
         open={bulkSheetOpen}
         activePlans={(plans ?? []).filter((p) => p.status === "active")}

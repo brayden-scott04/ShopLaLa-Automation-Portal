@@ -157,6 +157,34 @@ export const US_RATE_CARD = {
   extraLarge150Plus: { base: [194.18, 194.95, 194.95], perStep: 0.19, stepLb: 1, aboveLb: 151 } as IncrementalRate,
 } as const;
 
+/**
+ * US FBA disposal fee per unit (removal orders are charged at the same rate).
+ * One card for standard (small + large standard), one for bulky / extra-large /
+ * special handling. Billed on shipping weight, rounded up to 0.1 lb for
+ * standard units up to 1 lb and to the whole pound otherwise. No peak season,
+ * no fuel surcharge. Source: Seller Central "Disposal fees" page, pasted by
+ * staff 2026-12-18. Check it each January 15 with the fulfillment card.
+ */
+export const US_DISPOSAL_RATE_CARD = {
+  standard: {
+    rows: [
+      { maxLb: 0.5, fee: 0.84 },
+      { maxLb: 1, fee: 1.53 },
+      { maxLb: 2, fee: 2.27 },
+    ],
+    over: { base: 2.89, perLb: 1.06, aboveLb: 2 },
+  },
+  bulky: {
+    rows: [
+      { maxLb: 1, fee: 3.12 },
+      { maxLb: 2, fee: 4.3 },
+      { maxLb: 4, fee: 6.36 },
+      { maxLb: 10, fee: 10.04 },
+    ],
+    over: { base: 14.32, perLb: 1.06, aboveLb: 10 },
+  },
+} as const;
+
 /** Size tier limits (inches / pounds of unit weight). Length + girth = longest + 2 × (median + shortest). */
 const TIER_LIMITS = {
   small_standard: { maxLb: 1, longest: 15, median: 12, shortest: 0.75 },
@@ -184,6 +212,15 @@ export interface FeeResult {
   /** Priced with the peak-season card (Oct 15 – Jan 14). */
   isPeak: boolean;
   baseFee: number;
+  fee: number;
+  /** Per-unit disposal (or removal) fee for this tier and shipping weight. */
+  disposalFee: number;
+}
+
+export interface DisposalResult {
+  sizeTier: SizeTier;
+  /** Shipping weight after Amazon's disposal rounding (0.1 lb or whole lb). */
+  billedWeightLb: number;
   fee: number;
 }
 
@@ -236,17 +273,51 @@ function fromRows(rows: WeightRow[], band: 0 | 1 | 2, shippingLb: number): numbe
   return row ? row.fee[band] : null;
 }
 
+function dimensionalWeightOf([l, m, s]: [number, number, number]): number {
+  const card = US_RATE_CARD;
+  return (l * Math.max(m, card.dimMinSideIn) * Math.max(s, card.dimMinSideIn)) / card.dimDivisor;
+}
+
+/** Small standard and XL 150+ bill on unit weight only; every other tier on the greater of the two. */
+function shippingWeightOf(tier: SizeTier, weightLb: number, dimWeight: number): number {
+  return tier === "small_standard" || tier === "extra_large_150_plus" ? weightLb : Math.max(weightLb, dimWeight);
+}
+
+function disposalFromShipping(tier: SizeTier, shippingLb: number): DisposalResult {
+  const standard = isStandardTier(tier);
+  const card = standard ? US_DISPOSAL_RATE_CARD.standard : US_DISPOSAL_RATE_CARD.bulky;
+  // Epsilon as in incremental(): float noise from unit conversion mustn't bump a rounding step.
+  const billed =
+    standard && shippingLb <= 1
+      ? Math.ceil(shippingLb * 10 - 1e-9) / 10
+      : Math.ceil(shippingLb - 1e-9);
+  const row = card.rows.find((r) => billed <= r.maxLb + 1e-9);
+  const fee = row ? row.fee : card.over.base + (billed - card.over.aboveLb) * card.over.perLb;
+  return { sizeTier: tier, billedWeightLb: billed, fee: round2(fee) };
+}
+
+/**
+ * Per-unit disposal fee. Pass `tier` to bill on a known tier (e.g. Amazon's
+ * own, from the fee report) instead of the one these dimensions imply.
+ */
+export function expectedDisposalFee(input: {
+  sidesIn: [number, number, number];
+  weightLb: number;
+  tier?: SizeTier | null;
+}): DisposalResult {
+  const sides = sortSides(input.sidesIn);
+  const tier = input.tier ?? sizeTierFor(sides, input.weightLb);
+  return disposalFromShipping(tier, shippingWeightOf(tier, input.weightLb, dimensionalWeightOf(sides)));
+}
+
 export function expectedFbaFee(input: FeeInput): FeeResult {
   const card = US_RATE_CARD;
   const [l, m, s] = sortSides(input.sidesIn);
   const weightLb = input.weightLb;
   const tier = sizeTierFor([l, m, s], weightLb);
 
-  const dimWeight =
-    (l * Math.max(m, card.dimMinSideIn) * Math.max(s, card.dimMinSideIn)) / card.dimDivisor;
-  // Small standard and XL 150+ bill on unit weight only; every other tier on the greater of the two.
-  const shippingLb =
-    tier === "small_standard" || tier === "extra_large_150_plus" ? weightLb : Math.max(weightLb, dimWeight);
+  const dimWeight = dimensionalWeightOf([l, m, s]);
+  const shippingLb = shippingWeightOf(tier, weightLb, dimWeight);
 
   const { band, assumed } = priceBandOf(input.price);
 
@@ -294,6 +365,7 @@ export function expectedFbaFee(input: FeeInput): FeeResult {
     isPeak,
     baseFee: round2(base),
     fee: round2(fee),
+    disposalFee: disposalFromShipping(tier, shippingLb).fee,
   };
 }
 

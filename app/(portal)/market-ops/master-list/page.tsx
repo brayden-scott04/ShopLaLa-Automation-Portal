@@ -56,11 +56,13 @@ import {
   deleteSku,
   reorderSkus,
   parseSkuExcel,
+  applyMasterListSync,
   fetchAmazonMissingSkus,
   addSkusGrouped,
   setSkuRegions,
   type Sku,
   type DetectedSkuSheet,
+  type MasterListSyncPreview,
   type MissingAmazonSku,
   type ExistingAmazonSku,
 } from "@/lib/actions/sku-list";
@@ -71,6 +73,8 @@ import { formatRmb } from "@/lib/product-prices";
 import type { MarketplaceCode, SkuDetail } from "@/lib/amazon/sp-api";
 import { MARKETPLACES, marketplacesByRegion, formatMoney } from "@/lib/amazon/marketplaces";
 import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
+import { ExportButton } from "@/components/import-export/export-button";
+import { SyncNotice } from "@/components/import-export/sync-notice";
 import {
   SKU_REGIONS,
   SKU_REGION_LABELS,
@@ -254,20 +258,23 @@ export default function MasterListPage() {
                   ? `${skus.length} SKU${skus.length === 1 ? "" : "s"} in the master list`
                   : `${inRegion.length} of ${skus.length} SKUs`}
             </CardDescription>
-            {canEdit && (
             <CardAction className="flex gap-2">
-              <button onClick={() => setPullOpen(true)} className={secondaryBtn}>
-                Pull from Amazon
-              </button>
-              <DownloadTemplateButton kind="master-list" buttonClass={secondaryBtn} />
-              <button onClick={() => setImportOpen(true)} className={secondaryBtn}>
-                Import from Excel
-              </button>
-              <button onClick={openAdd} className={primaryBtn}>
-                + Add SKUs
-              </button>
+              <ExportButton kind="master-list" buttonClass={secondaryBtn} />
+              {canEdit && (
+                <>
+                  <button onClick={() => setPullOpen(true)} className={secondaryBtn}>
+                    Pull from Amazon
+                  </button>
+                  <DownloadTemplateButton kind="master-list" buttonClass={secondaryBtn} />
+                  <button onClick={() => setImportOpen(true)} className={secondaryBtn}>
+                    Import from Excel
+                  </button>
+                  <button onClick={openAdd} className={primaryBtn}>
+                    + Add SKUs
+                  </button>
+                </>
+              )}
             </CardAction>
-            )}
           </CardHeader>
           <CardContent>
             {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
@@ -575,6 +582,8 @@ function ImportSkusSheet({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [detected, setDetected] = useState<DetectedSkuSheet[] | null>(null);
   const [mode, setMode] = useState<"append" | "overwrite">("append");
+  const [file, setFile] = useState<File | null>(null);
+  const [exportPreview, setExportPreview] = useState<MasterListSyncPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -582,6 +591,8 @@ function ImportSkusSheet({
 
   function reset() {
     setIsDragging(false);
+    setFile(null);
+    setExportPreview(null);
     setExtractedSkus(null);
     setSelected(new Set());
     setWarnings([]);
@@ -600,12 +611,17 @@ function ImportSkusSheet({
     setWarnings([]);
     setExtractedSkus(null);
     setDetected(null);
+    setExportPreview(null);
+    setFile(file);
     const formData = new FormData();
     formData.set("file", file);
     startTransition(async () => {
       const { data, error } = await parseSkuExcel(formData);
       if (error) setError(error);
-      else if (data) {
+      else if (data?.exportPreview) {
+        setExportPreview(data.exportPreview);
+        setWarnings(data.exportPreview.warnings);
+      } else if (data) {
         setExtractedSkus(data.skus);
         setSelected(new Set(data.skus));
         setWarnings(data.warnings);
@@ -620,6 +636,21 @@ function ImportSkusSheet({
       if (next.has(sku)) next.delete(sku);
       else next.add(sku);
       return next;
+    });
+  }
+
+  function handleApplyExport() {
+    if (!file) return;
+    const formData = new FormData();
+    formData.set("file", file);
+    startTransition(async () => {
+      const { error } = await applyMasterListSync(formData);
+      if (error) {
+        setError(error);
+        return;
+      }
+      handleOpenChange(false);
+      onApplied();
     });
   }
 
@@ -658,7 +689,7 @@ function ImportSkusSheet({
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4">
-          {!extractedSkus && (
+          {!extractedSkus && !exportPreview && (
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -697,7 +728,7 @@ function ImportSkusSheet({
               {isPending && <p className="text-xs text-muted-foreground">Analyzing with Claude…</p>}
             </div>
           )}
-          {!extractedSkus && (
+          {!extractedSkus && !exportPreview && (
             <TemplateHint kind="master-list">
               Any sheet with a SKU column works. Starting from scratch? Download the template: it has the column, a guide
               and an example beside the table.
@@ -716,6 +747,60 @@ function ImportSkusSheet({
                 <p key={i}>{w}</p>
               ))}
             </div>
+          )}
+
+          {exportPreview && (
+            <>
+              {file && <p className="truncate text-xs text-muted-foreground">{file.name}</p>}
+              <dl className="grid grid-cols-4 gap-2">
+                {[
+                  { label: "In file", value: exportPreview.total },
+                  { label: "New", value: exportPreview.added.length },
+                  { label: "Region changes", value: exportPreview.regionChanges },
+                  { label: "Deleted", value: exportPreview.sync.deletes.length, bad: exportPreview.sync.deletes.length > 0 },
+                ].map((s) => (
+                  <div
+                    key={s.label}
+                    className={`rounded-lg border px-3 py-2 ${
+                      s.bad ? "border-destructive/30 bg-destructive/5" : "border-border bg-muted/30"
+                    }`}
+                  >
+                    <dt className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{s.label}</dt>
+                    <dd className={`text-lg font-semibold tabular-nums ${s.bad ? "text-destructive" : ""}`}>{s.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <SyncNotice sync={exportPreview.sync} />
+              <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                <li>{exportPreview.reordered ? "The list will follow the file's order." : "The order stays the same."}</li>
+                {exportPreview.keptSinceExport > 0 && (
+                  <li>
+                    {exportPreview.keptSinceExport} SKU{exportPreview.keptSinceExport === 1 ? " was" : "s were"} added
+                    on the page after this export. {exportPreview.keptSinceExport === 1 ? "It stays" : "They stay"}, at
+                    the end of the list.
+                  </li>
+                )}
+                {exportPreview.added.length > 0 && (
+                  <li>
+                    New: <span className="font-mono">{exportPreview.added.slice(0, 20).join(", ")}</span>
+                    {exportPreview.added.length > 20 && ` and ${exportPreview.added.length - 20} more`}
+                  </li>
+                )}
+              </ul>
+              {exportPreview.errors.length > 0 && (
+                <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs">
+                  <p className="font-medium text-destructive">
+                    These rows are skipped. A SKU already on the list keeps its regions:
+                  </p>
+                  {exportPreview.errors.map((e) => (
+                    <p key={e.line}>
+                      <span className="text-muted-foreground">Row {e.line}</span> <span className="font-mono">{e.sku}</span>:{" "}
+                      {e.message}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
           {detected && detected.length > 0 && (
@@ -777,11 +862,16 @@ function ImportSkusSheet({
         </div>
 
         <SheetFooter className="flex-row flex-wrap justify-end gap-2">
-          {extractedSkus && (
+          {(extractedSkus || exportPreview) && (
             <button onClick={reset} disabled={isPending} className={secondaryBtn}>
               Start Over
             </button>
           )}
+          {exportPreview ? (
+            <button onClick={handleApplyExport} disabled={isPending} className={primaryBtn}>
+              {isPending ? "Applying…" : "Apply changes"}
+            </button>
+          ) : (
           <button
             onClick={handleApply}
             disabled={!extractedSkus || selected.size === 0 || isPending}
@@ -793,6 +883,7 @@ function ImportSkusSheet({
                 ? `Overwrite with ${selected.size || ""} SKU${selected.size === 1 ? "" : "s"}`
                 : `Add ${selected.size || ""} SKU${selected.size === 1 ? "" : "s"}`}
           </button>
+          )}
         </SheetFooter>
       </SheetContent>
     </Sheet>

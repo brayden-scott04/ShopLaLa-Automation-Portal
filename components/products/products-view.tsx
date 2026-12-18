@@ -31,6 +31,8 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
+import { ExportButton } from "@/components/import-export/export-button";
+import { SyncNotice } from "@/components/import-export/sync-notice";
 import {
   addProductPrice,
   deleteProductPrice,
@@ -300,6 +302,7 @@ export function ProductsView({
                     View in Partners
                   </Link>
                 )}
+                <ExportButton kind="products" buttonClass={secondaryBtn} />
                 {canEdit && (
                   <>
                     <DownloadTemplateButton kind="products" buttonClass={secondaryBtn} />
@@ -810,6 +813,7 @@ function ImportPricesSheet({
   onApplied: () => void;
 }) {
   const [isDragging, setIsDragging] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<PriceImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -817,6 +821,7 @@ function ImportPricesSheet({
 
   function reset() {
     setIsDragging(false);
+    setFile(null);
     setPreview(null);
     setError(null);
   }
@@ -828,6 +833,7 @@ function ImportPricesSheet({
 
   function handleFile(file: File) {
     reset();
+    setFile(file);
     const formData = new FormData();
     formData.set("file", file);
     startTransition(async () => {
@@ -838,9 +844,12 @@ function ImportPricesSheet({
   }
 
   function handleApply() {
-    if (!preview) return;
+    if (!preview || !file) return;
+    const formData = new FormData();
+    formData.set("file", file);
     startTransition(async () => {
-      const { error } = await importProductPrices(preview.rows);
+      // The server re-reads the file rather than trusting the preview's rows.
+      const { error } = await importProductPrices(formData);
       if (error) {
         setError(error);
         return;
@@ -857,8 +866,9 @@ function ImportPricesSheet({
           <SheetTitle>Import price list</SheetTitle>
           <SheetDescription>
             Upload the Excel sheet with Factory, SKU and Price (RMB) columns, plus any of Tier, Term, Type, Com, Local
-            Delivery, Shipping Fee and Up date. Existing SKUs are updated, new ones are added, and nothing is removed.
-            Factories not yet in Partners are created there.
+            Delivery, Shipping Fee and Up date. Existing SKUs are updated and new ones are added. Factories not yet in
+            Partners are created there. Nothing is removed, unless the file came from Export: then SKUs you deleted from
+            it are deleted here.
           </SheetDescription>
         </SheetHeader>
 
@@ -909,20 +919,29 @@ function ImportPricesSheet({
 
           {preview && (
             <>
-              <dl className="grid grid-cols-3 gap-2">
+              <dl className="grid grid-cols-4 gap-2">
                 {[
                   { label: "New", value: preview.added },
                   { label: "Updated", value: preview.updated },
+                  { label: "Deleted", value: preview.sync.deletes.length, bad: preview.sync.deletes.length > 0 },
                   { label: "Unchanged", value: preview.unchanged },
                 ].map((s) => (
-                  <div key={s.label} className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+                  <div
+                    key={s.label}
+                    className={cn(
+                      "rounded-lg border px-3 py-2",
+                      s.bad ? "border-destructive/30 bg-destructive/5" : "border-border bg-muted/30"
+                    )}
+                  >
                     <dt className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
                       {s.label}
                     </dt>
-                    <dd className="text-lg font-semibold tabular-nums">{s.value}</dd>
+                    <dd className={cn("text-lg font-semibold tabular-nums", s.bad && "text-destructive")}>{s.value}</dd>
                   </div>
                 ))}
               </dl>
+
+              <SyncNotice sync={preview.sync} />
 
               {preview.newFactories.length > 0 && (
                 <div className="rounded-md border border-primary/30 bg-primary/5 px-4 py-3 text-sm">
@@ -970,7 +989,11 @@ function ImportPricesSheet({
             </button>
           )}
           <button onClick={handleApply} disabled={!preview || isPending} className={primaryBtn}>
-            {isPending && preview ? "Importing…" : `Import ${preview?.rows.length ?? ""} rows`}
+            {isPending && preview
+              ? "Importing…"
+              : preview?.sync.deletes.length
+                ? `Import ${preview.rows.length} rows, delete ${preview.sync.deletes.length}`
+                : `Import ${preview?.rows.length ?? ""} rows`}
           </button>
         </SheetFooter>
       </SheetContent>

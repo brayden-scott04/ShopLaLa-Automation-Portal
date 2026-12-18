@@ -1,9 +1,12 @@
 import ExcelJS from "exceljs";
 import {
   DEFAULT_PRIORITY,
+  SOURCING_ID_HEADER,
   SOURCING_IMPORT_COLUMNS,
+  SOURCING_STAGE_HEADER,
   SOURCING_TEMPLATE_SHEET,
 } from "@/lib/sourcing-import";
+import { addExportMarker, type ExportMarker } from "@/lib/xlsx/export-marker";
 
 /** Rows given the hints, dropdown and wrapping. More can still be typed below. */
 const FORMATTED_ROWS = 300;
@@ -14,6 +17,7 @@ const GREEN_LIGHT = "FFE5EDE6";
 const GREY = "FF8A8F8B";
 const WHITE = "FFFFFFFF";
 const EXAMPLE_FILL = "FFFFF8E1";
+const GREY_TEXT = "FF6B706C";
 
 const PRIORITY_HELP: [number, string][] = [
   [1, "Highest. Needed urgently, source first."],
@@ -30,6 +34,36 @@ const RULES: [string, string][] = [
   ["Reference images", "Can't go in Excel. Import the row with a link, then add the image from Edit on the Sourcing page."],
   ["Duplicates", "A row with the same name and requirements as a request already in To source or Sourced (or an earlier row in this file) is skipped."],
   ["Nothing is changed or deleted", "Importing only adds new requests. Existing requests stay as they are."],
+];
+
+/** The rules for a file from the page's Export, which the import treats as the new truth. */
+const EXPORT_RULES: [string, string][] = [
+  ["This file is the truth", "Importing it makes New products match the file: changed rows are saved, new rows are added, deleted rows are deleted."],
+  ["Portal ID", "Links a row to its product. Don't change it or copy it to another row. Leave it blank on a new row."],
+  ["Deleted row", "Deletes that product, with its factories, quotes and photos. History is never touched."],
+  ["Added since export", "Products added on the page after this file was exported are kept, even though they aren't in the file."],
+  ["Required (*)", "New rows need Product Name, Requirements and an Amazon link. Existing rows only need Product Name."],
+  ["Links", "Must start with http:// or https://. Anything typed after the link, separated by a space, is saved as its note. Several links can share a cell, one per line."],
+  ["Stage", "For reference only. Changing it does nothing; archive and restore from the page."],
+];
+
+/** One exported product: SOURCING_IMPORT_COLUMNS values by key, plus its stage label and id. */
+export type SourcingExportRow = Record<string, string | number> & { stage: string; id: string };
+
+export interface SourcingExport {
+  rows: SourcingExportRow[];
+  marker: ExportMarker;
+}
+
+/** Beside the import columns in an export: the stage (reference only) and the Portal ID. */
+const EXPORT_COLUMNS = [
+  { key: "stage", header: SOURCING_STAGE_HEADER, width: 12, note: "To source or Sourced. For reference only." },
+  {
+    key: "id",
+    header: SOURCING_ID_HEADER,
+    width: 38,
+    note: "Links the row to its product. Don't change or copy it. Leave blank on a new row.",
+  },
 ];
 
 /** Filled-in rows for the "Example" sheet, in SOURCING_IMPORT_COLUMNS order. */
@@ -91,20 +125,31 @@ function styleHeader(ws: ExcelJS.Worksheet) {
  * - "Instructions": the guidance as a page of its own.
  * Built from SOURCING_IMPORT_COLUMNS, the list the parser uses, so the two always agree.
  */
-export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
+export async function buildSourcingTemplate(exported?: SourcingExport): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "LaLaGreen Automation Portal";
+  const rules = exported ? EXPORT_RULES : RULES;
+  const extra = exported ? EXPORT_COLUMNS : [];
 
   // ── Sheet 1: the table to fill in, legend on the right ──
   const ws = wb.addWorksheet(SOURCING_TEMPLATE_SHEET, { views: [{ state: "frozen", ySplit: 1 }] });
   ws.columns = [
     ...SOURCING_IMPORT_COLUMNS.map((c) => ({ key: c.key, width: c.width })),
+    ...extra.map((c) => ({ key: c.key, width: c.width })),
     { key: "gap", width: 3 },
     { key: "legendLabel", width: 24 },
     { key: "legendText", width: 70 },
     { key: "legendExample", width: 34 },
   ];
   styleHeader(ws);
+  extra.forEach((c, i) => {
+    const cell = ws.getRow(1).getCell(SOURCING_IMPORT_COLUMNS.length + i + 1);
+    cell.value = c.header;
+    cell.font = { bold: true, color: { argb: WHITE } };
+    cell.fill = fill(GREY);
+    cell.alignment = { vertical: "middle" };
+    cell.note = c.note;
+  });
 
   const col = (key: string) => SOURCING_IMPORT_COLUMNS.findIndex((c) => c.key === key) + 1;
   const prompt = (title: string, text: string) => ({
@@ -112,7 +157,8 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
     promptTitle: title.slice(0, 32),
     prompt: text.slice(0, 255),
   });
-  for (let r = 2; r <= FORMATTED_ROWS + 1; r++) {
+  const formatted = Math.max(FORMATTED_ROWS, (exported?.rows.length ?? 0) + 50);
+  for (let r = 2; r <= formatted + 1; r++) {
     const row = ws.getRow(r);
     for (const c of SOURCING_IMPORT_COLUMNS) {
       const cell = row.getCell(col(c.key));
@@ -134,9 +180,20 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
     }
     row.getCell(col("sku")).numFmt = "@"; // keep SKUs like 00123 as text
   }
+  exported?.rows.forEach((data, i) => {
+    const row = ws.getRow(i + 2);
+    [...SOURCING_IMPORT_COLUMNS, ...extra].forEach((c, j) => {
+      const v = data[c.key];
+      const cell = row.getCell(j + 1);
+      if (v !== undefined && v !== "") cell.value = v;
+      if (j >= SOURCING_IMPORT_COLUMNS.length) cell.font = { color: { argb: GREY_TEXT } };
+    });
+    const lines = Math.max(...SOURCING_IMPORT_COLUMNS.map((c) => String(data[c.key] ?? "").split("\n").length));
+    if (lines > 1) row.height = 15 * Math.min(lines, 8);
+  });
 
-  // Legend, written cell by cell into I:K so it never touches the table's columns.
-  const L = SOURCING_IMPORT_COLUMNS.length + 2;
+  // Legend, written cell by cell into I:K (K:M in an export) so it never touches the table's columns.
+  const L = SOURCING_IMPORT_COLUMNS.length + extra.length + 2;
   let line = 1;
   const legendTitle = (text: string) => {
     const r = ws.getRow(line++);
@@ -165,7 +222,11 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
   };
   const blank = () => line++;
 
-  legendTitle("HOW TO FILL THIS IN: one product request per row, from row 2. Columns marked * are required.");
+  legendTitle(
+    exported
+      ? "EXPORTED FROM THE PORTAL: edit, add or delete rows, then import this file on the Sourcing page."
+      : "HOW TO FILL THIS IN: one product request per row, from row 2. Columns marked * are required."
+  );
   {
     const r = ws.getRow(line++);
     ["Column", "What to enter", "Example"].forEach((t, i) => {
@@ -181,9 +242,17 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
   for (const [n, text] of PRIORITY_HELP) legendRow(String(n), text);
   blank();
   legendTitle("RULES WHEN YOU UPLOAD");
-  for (const [label, text] of RULES) legendRow(label, text);
+  for (const [label, text] of rules) legendRow(label, text);
 
-  // ── Sheet 2: a filled-in example ──
+  // ── Sheet 2: a filled-in example (an export's own rows already show the way) ──
+  if (!exported) addExampleSheet(wb);
+  addInstructionsSheet(wb, rules, !!exported);
+  if (exported) addExportMarker(wb, exported.marker);
+
+  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+}
+
+function addExampleSheet(wb: ExcelJS.Workbook) {
   const ex = wb.addWorksheet("Example", { views: [{ state: "frozen", ySplit: 1 }] });
   ex.columns = SOURCING_IMPORT_COLUMNS.map((c) => ({ key: c.key, width: c.width }));
   styleHeader(ex);
@@ -209,8 +278,10 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
   note.alignment = { wrapText: true, vertical: "top" };
   note.fill = fill(GREEN_LIGHT);
   ex.mergeCells(1, noteCol, 4, noteCol);
+}
 
-  // ── Sheet 3: the same guidance as a page of its own ──
+/** Sheet 3: the same guidance as a page of its own. */
+function addInstructionsSheet(wb: ExcelJS.Workbook, rules: [string, string][], exported: boolean) {
   const help = wb.addWorksheet("Instructions");
   help.columns = [{ width: 24 }, { width: 72 }, { width: 34 }];
   const sectionRows: number[] = [];
@@ -219,13 +290,19 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
     if (section) sectionRows.push(r.number);
     return r;
   };
-  add(["Sourcing: import product requests"]).font = { bold: true, size: 14 };
+  add([exported ? "Sourcing: exported product requests" : "Sourcing: import product requests"]).font = { bold: true, size: 14 };
   add([]);
   add(["How it works"], true);
-  add(["1.", `Fill in the "${SOURCING_TEMPLATE_SHEET}" sheet, one product request per row. Keep the header row as it is.`]);
-  add(["2.", 'Look at the "Example" sheet if you are unsure what goes where.']);
-  add(["3.", "On Supply Chain → Sourcing, click Import from Excel and upload this file."]);
-  add(["4.", "Check the preview (to add / duplicates / skipped), then click Import. The requests appear in To source."]);
+  if (exported) {
+    add(["1.", `Edit the "${SOURCING_TEMPLATE_SHEET}" sheet: change values, add rows, delete rows. Keep the header row and the Portal ID column as they are.`]);
+    add(["2.", "On Supply Chain → Sourcing, click Import from Excel and upload this file."]);
+    add(["3.", "Check the preview (to add / to update / to delete / skipped), then confirm."]);
+  } else {
+    add(["1.", `Fill in the "${SOURCING_TEMPLATE_SHEET}" sheet, one product request per row. Keep the header row as it is.`]);
+    add(["2.", 'Look at the "Example" sheet if you are unsure what goes where.']);
+    add(["3.", "On Supply Chain → Sourcing, click Import from Excel and upload this file."]);
+    add(["4.", "Check the preview (to add / duplicates / skipped), then click Import. The requests appear in To source."]);
+  }
   add([]);
   add(["Columns", "What to enter", "Example"], true);
   for (const c of SOURCING_IMPORT_COLUMNS) add([headerLabel(c), c.note, c.example]);
@@ -234,7 +311,7 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
   for (const [n, text] of PRIORITY_HELP) add([String(n), text]);
   add([]);
   add(["Rules"], true);
-  for (const [label, text] of RULES) add([label, text]);
+  for (const [label, text] of rules) add([label, text]);
 
   help.eachRow((row) => {
     row.alignment = { vertical: "top", wrapText: true, horizontal: "left" };
@@ -244,6 +321,4 @@ export async function buildSourcingTemplate(): Promise<ArrayBuffer> {
     r.font = { bold: true };
     for (let i = 1; i <= 3; i++) r.getCell(i).fill = fill(GREEN_LIGHT);
   }
-
-  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }

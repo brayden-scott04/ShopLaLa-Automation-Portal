@@ -17,6 +17,7 @@ import {
   type ProductDetails,
   type ProductPrice,
 } from "@/lib/product-prices";
+import { planDeletes, type SyncInfo } from "@/lib/import-sync";
 
 type Result<T> = { data: T | null; error: string | null };
 
@@ -27,6 +28,8 @@ export interface PriceImportPreview {
   added: number;
   updated: number;
   unchanged: number;
+  /** Whether the file was exported from the page, and which SKUs importing it deletes. */
+  sync: SyncInfo;
 }
 
 /** Same item check the page's layout.tsx guard enforces on navigation. */
@@ -246,14 +249,18 @@ export async function deleteProductPrice(id: string): Promise<Result<null>> {
 export async function parsePriceExcel(formData: FormData): Promise<Result<PriceImportPreview>> {
   const { error } = await requirePageEdit();
   if (error) return { data: null, error };
+  return planPriceImport(formData);
+}
 
+async function planPriceImport(formData: FormData): Promise<Result<PriceImportPreview>> {
   const file = formData.get("file");
   if (!(file instanceof File)) return { data: null, error: "No file provided" };
   if (file.size > 5_000_000) return { data: null, error: "File too large (max 5MB)" };
 
   let matrix: unknown[][];
+  let workbook: XLSX.WorkBook;
   try {
-    const workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
+    workbook = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" });
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
     matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null }) as unknown[][];
   } catch {
@@ -261,7 +268,6 @@ export async function parsePriceExcel(formData: FormData): Promise<Result<PriceI
   }
 
   const { rows, warnings } = parsePriceMatrix(matrix);
-  if (rows.length === 0) return { data: null, error: "Couldn't find any Factory / SKU / Price rows in this file" };
 
   const client = await createClient();
   const [factoriesRes, pricesRes] = await Promise.all([
@@ -282,6 +288,12 @@ export async function parsePriceExcel(formData: FormData): Promise<Result<PriceI
   }
 
   const existing = new Map((pricesRes.data ?? []).map((p) => [p.sku, p]));
+  // An exported file is the new truth: SKUs it held that are no longer in it get deleted.
+  const sync = planDeletes(workbook, "products", rows.map((r) => r.sku), new Set(existing.keys()));
+  if (rows.length === 0 && sync.deletes.length === 0) {
+    return { data: null, error: "Couldn't find any Factory / SKU / Price rows in this file" };
+  }
+
   let added = 0;
   let updated = 0;
   let unchanged = 0;
@@ -300,17 +312,22 @@ export async function parsePriceExcel(formData: FormData): Promise<Result<PriceI
     else unchanged++;
   }
 
-  return { data: { rows, warnings, newFactories, added, updated, unchanged }, error: null };
+  return { data: { rows, warnings, newFactories, added, updated, unchanged, sync }, error: null };
 }
 
 /**
- * Upserts every row by SKU, creating factories that aren't in Partners yet. Never deletes:
- * SKUs missing from the file keep their current price.
+ * Imports the same file the preview read, re-parsed so the server's reading is the one that
+ * counts. Upserts every row by SKU, creating factories that aren't in Partners yet. For a file
+ * exported from the page, SKUs removed from it are deleted; any other file never deletes.
  */
-export async function importProductPrices(rows: PriceSheetRow[]): Promise<Result<{ written: number }>> {
+export async function importProductPrices(formData: FormData): Promise<Result<{ written: number; deleted: number }>> {
   const { session, error } = await requirePageEdit();
   if (!session) return { data: null, error };
-  if (!Array.isArray(rows) || rows.length === 0) return { data: null, error: "Nothing to import" };
+
+  const planned = await planPriceImport(formData);
+  if (!planned.data) return { data: null, error: planned.error };
+  const { rows, sync } = planned.data;
+  if (rows.length === 0 && sync.deletes.length === 0) return { data: null, error: "Nothing to import" };
 
   const service = createServiceClient();
   const { data: factories, error: fError } = await service
@@ -361,5 +378,11 @@ export async function importProductPrices(rows: PriceSheetRow[]): Promise<Result
       .upsert(records.slice(i, i + 500), { onConflict: "sku" });
     if (uError) return { data: null, error: uError.message };
   }
-  return { data: { written: records.length }, error: null };
+
+  const deleteSkus = sync.deletes.map((d) => d.key);
+  for (let i = 0; i < deleteSkus.length; i += 200) {
+    const { error: dError } = await service.from("product_prices").delete().in("sku", deleteSkus.slice(i, i + 200));
+    if (dError) return { data: null, error: dError.message };
+  }
+  return { data: { written: records.length, deleted: deleteSkus.length }, error: null };
 }

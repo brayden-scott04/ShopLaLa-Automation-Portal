@@ -6,6 +6,7 @@ import { z } from "zod";
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/session";
 import { requireItemEdit } from "@/lib/permissions";
+import { dataSheetNames } from "@/lib/xlsx/export-marker";
 
 async function requireStaff() {
   const session = await getSession();
@@ -246,7 +247,7 @@ export async function analyzeBulkPriceImport(formData: FormData): Promise<{
   const sheetsNeedingFullAi: { sheetName: string; matrix: unknown[][] }[] = [];
   const sheetsNeedingGapFill: { sheetName: string; matrix: unknown[][]; heuristicMapping: ColumnMapping }[] = [];
 
-  for (const sheetName of workbook.SheetNames) {
+  for (const sheetName of dataSheetNames(workbook)) {
     const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
       header: 1,
       raw: true,

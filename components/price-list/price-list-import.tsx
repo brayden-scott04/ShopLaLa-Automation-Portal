@@ -19,6 +19,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { SyncNotice } from "@/components/import-export/sync-notice";
 import { addPriceListSku, importPriceList, previewPriceListImport } from "@/lib/actions/price-list";
 import { FLEXIBILITY_HELP, FLEXIBILITY_OPTIONS, usd, type Flexibility } from "@/lib/price-list";
 import {
@@ -236,7 +237,7 @@ export function ImportPriceListSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onImported: (result: { written: number; skipped: number }) => void;
+  onImported: (result: { written: number; deleted: number; skipped: number }) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -284,7 +285,9 @@ export function ImportPriceListSheet({
     });
   }
 
+  const toDelete = preview?.sync.deletes.length ?? 0;
   const toWrite = preview ? preview.added + preview.updated : 0;
+  const changes = toWrite + toDelete;
 
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
@@ -293,7 +296,8 @@ export function ImportPriceListSheet({
           <SheetTitle>Import price list</SheetTitle>
           <SheetDescription>
             Upload the filled-in template. New SKUs are added and existing ones are updated. A blank cell keeps the current
-            value, and typing &ldquo;{CLEAR_WORD}&rdquo; empties it. Nothing is deleted.
+            value, and typing &ldquo;{CLEAR_WORD}&rdquo; empties it. Nothing is deleted. A file from Export is the new
+            truth instead: blank cells empty the value, and SKUs you deleted from it lose their range.
           </SheetDescription>
         </SheetHeader>
 
@@ -354,10 +358,11 @@ export function ImportPriceListSheet({
           {preview && (
             <>
               {file && <p className="truncate text-xs text-muted-foreground">{file.name}</p>}
-              <dl className="grid grid-cols-4 gap-2">
+              <dl className="grid grid-cols-5 gap-2">
                 {[
                   { label: "New", value: preview.added },
                   { label: "Updated", value: preview.updated },
+                  { label: "Deleted", value: toDelete, bad: toDelete > 0 },
                   { label: "Unchanged", value: preview.unchanged },
                   { label: "Skipped", value: preview.errors.length, bad: preview.errors.length > 0 },
                 ].map((s) => (
@@ -373,6 +378,8 @@ export function ImportPriceListSheet({
                   </div>
                 ))}
               </dl>
+
+              <SyncNotice sync={preview.sync} />
 
               {preview.errors.length > 0 && (
                 <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs">
@@ -435,12 +442,14 @@ export function ImportPriceListSheet({
               Start over
             </button>
           )}
-          <button type="button" onClick={apply} disabled={!preview || toWrite === 0 || pending} className={primaryBtn}>
+          <button type="button" onClick={apply} disabled={!preview || changes === 0 || pending} className={primaryBtn}>
             {pending && preview
               ? "Importing…"
-              : preview && toWrite === 0
+              : preview && changes === 0
                 ? "Nothing to change"
-                : `Import ${toWrite} SKU${toWrite === 1 ? "" : "s"}`}
+                : toDelete > 0
+                  ? `Import ${toWrite} SKU${toWrite === 1 ? "" : "s"}, delete ${toDelete}`
+                  : `Import ${toWrite} SKU${toWrite === 1 ? "" : "s"}`}
           </button>
         </SheetFooter>
       </SheetContent>

@@ -11,7 +11,9 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { listSellerSkus } from "@/lib/amazon/sp-api";
 import type { MarketplaceCode } from "@/lib/amazon/marketplaces";
 import { planInsertions } from "@/lib/sku-grouping";
-import { cleanRegions, type SkuRegion } from "@/lib/sku-regions";
+import { cleanRegions, parseRegionsCell, type SkuRegion } from "@/lib/sku-regions";
+import { planDeletes, type SyncInfo } from "@/lib/import-sync";
+import { dataSheetNames, readExportMarker } from "@/lib/xlsx/export-marker";
 
 async function requireStaff() {
   const session = await getSession();
@@ -611,20 +613,32 @@ function extractSkusFromSheet(opts: {
   });
 }
 
+async function readSkuWorkbook(formData: FormData): Promise<{ workbook: XLSX.WorkBook | null; error: string | null }> {
+  const file = formData.get("file");
+  if (!(file instanceof File)) return { workbook: null, error: "No file provided" };
+  if (file.size > 2_000_000) return { workbook: null, error: "File too large (max 2MB)" };
+  try {
+    return { workbook: XLSX.read(Buffer.from(await file.arrayBuffer()), { type: "buffer" }), error: null };
+  } catch {
+    return { workbook: null, error: "Couldn't read this file — make sure it's a valid Excel spreadsheet" };
+  }
+}
+
 export async function parseSkuExcel(formData: FormData) {
   const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 
-  const file = formData.get("file");
-  if (!(file instanceof File)) return { data: null, error: "No file provided" };
-  if (file.size > 2_000_000) return { data: null, error: "File too large (max 2MB)" };
+  const { workbook, error: readError } = await readSkuWorkbook(formData);
+  if (!workbook) return { data: null, error: readError };
 
-  let workbook: XLSX.WorkBook;
-  try {
-    const buffer = Buffer.from(await file.arrayBuffer());
-    workbook = XLSX.read(buffer, { type: "buffer" });
-  } catch {
-    return { data: null, error: "Couldn't read this file — make sure it's a valid Excel spreadsheet" };
+  // A file from the page's Export is read exactly (SKU + Regions, in file order) and synced,
+  // instead of going through the column detection below.
+  if (readExportMarker(workbook, "master-list")) {
+    const planned = await planMasterListSync(workbook);
+    if (!planned.data) return { data: null, error: planned.error };
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { writes, keep, ...exportPreview } = planned.data;
+    return { data: { skus: [] as string[], warnings: [] as string[], detected: [] as DetectedSkuSheet[], exportPreview }, error: null };
   }
 
   const warnings: string[] = [];
@@ -632,7 +646,7 @@ export async function parseSkuExcel(formData: FormData) {
   const detected: DetectedSkuSheet[] = [];
   const sheetsNeedingAi: { sheetName: string; matrix: unknown[][] }[] = [];
 
-  for (const sheetName of workbook.SheetNames) {
+  for (const sheetName of dataSheetNames(workbook)) {
     const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
       header: 1,
       raw: true,
@@ -666,5 +680,178 @@ export async function parseSkuExcel(formData: FormData) {
 
   // Preserve the order SKUs appear in the file (Set iteration = insertion order).
   // Do NOT sort — import order is persisted as `position` downstream.
-  return { data: { skus: [...found], warnings, detected }, error: null };
+  return { data: { skus: [...found], warnings, detected, exportPreview: null as MasterListSyncPreview | null }, error: null };
+}
+
+// --- Export round trip ---
+
+/** What importing a Master List export would do. The file is the new truth for the SKUs it held. */
+export interface MasterListSyncPreview {
+  /** SKUs in the file, in order. */
+  total: number;
+  /** SKUs in the file that aren't on the list yet. */
+  added: string[];
+  /** Listed SKUs whose regions the file changes. */
+  regionChanges: number;
+  /** The file puts the SKUs in a different order. */
+  reordered: boolean;
+  /** SKUs added on the page after the export: not in the file, kept at the end of the list. */
+  keptSinceExport: number;
+  /** Rows skipped for a bad value. A listed SKU among them keeps its regions but follows the file's order. */
+  errors: { line: number; sku: string; message: string }[];
+  warnings: string[];
+  sync: SyncInfo;
+}
+
+type PlannedSync = MasterListSyncPreview & {
+  /** Final order: file SKUs, regions set only where the row was valid. */
+  writes: { sku: string; regions: SkuRegion[] | null }[];
+  /** SKUs not in the file that stay (added since the export), in their current order. */
+  keep: string[];
+};
+
+function parseMasterListExport(matrix: unknown[][]) {
+  const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
+  let headerRow = -1;
+  let skuCol = -1;
+  let regionCol = -1;
+  for (let i = 0; i < Math.min(matrix.length, 10); i++) {
+    const cells = (matrix[i] ?? []).map(norm);
+    skuCol = cells.indexOf("sku");
+    regionCol = cells.findIndex((c) => c === "regions" || c === "region");
+    if (skuCol >= 0) {
+      headerRow = i;
+      break;
+    }
+  }
+  const rows: { line: number; sku: string; regions: SkuRegion[] | null; error: string | null }[] = [];
+  const warnings: string[] = [];
+  if (headerRow < 0) return { rows, warnings, headerFound: false };
+
+  const seen = new Map<string, number>();
+  for (let i = headerRow + 1; i < matrix.length; i++) {
+    const r = matrix[i] ?? [];
+    const sku = String(r[skuCol] ?? "").trim();
+    if (!sku) continue;
+    if (seen.has(sku)) {
+      warnings.push(`Row ${i + 1}: ${sku} is already on row ${seen.get(sku)}, so this row is ignored.`);
+      continue;
+    }
+    seen.set(sku, i + 1);
+    if (sku.length > 80 || /[\t\n]/.test(sku)) {
+      rows.push({ line: i + 1, sku, regions: null, error: "SKU looks malformed" });
+      continue;
+    }
+    // No Regions column at all: regions are left as they are.
+    const regions = regionCol < 0 ? null : parseRegionsCell(r[regionCol]);
+    const error =
+      regionCol >= 0 && regions === null
+        ? `Regions "${String(r[regionCol]).trim()}" isn't one of US/CA/MX, AU/EU/UK, Both or blank`
+        : null;
+    rows.push({ line: i + 1, sku, regions, error });
+  }
+  return { rows, warnings, headerFound: true };
+}
+
+async function planMasterListSync(workbook: XLSX.WorkBook): Promise<{ data: PlannedSync | null; error: string | null }> {
+  const sheetName = dataSheetNames(workbook)[0];
+  const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: null }) as unknown[][];
+  const parsed = parseMasterListExport(matrix);
+  if (!parsed.headerFound) return { data: null, error: 'Couldn\'t find the "SKU" column header in the exported sheet' };
+
+  const service = createServiceClient();
+  const { data: existing, error } = await readAllSkusOrdered(service);
+  if (error || !existing) return { data: null, error: error ?? "Couldn't read the master list" };
+  const current = new Map(existing.map((r) => [r.sku, cleanRegions(r.regions)]));
+
+  const sync = planDeletes(workbook, "master-list", parsed.rows.map((r) => r.sku), new Set(current.keys()));
+  const deleting = new Set(sync.deletes.map((d) => d.key));
+
+  const writes: PlannedSync["writes"] = [];
+  const errors: MasterListSyncPreview["errors"] = [];
+  const added: string[] = [];
+  let regionChanges = 0;
+  for (const row of parsed.rows) {
+    const listed = current.has(row.sku);
+    if (row.error) {
+      errors.push({ line: row.line, sku: row.sku, message: row.error });
+      if (listed) writes.push({ sku: row.sku, regions: null });
+      continue;
+    }
+    writes.push({ sku: row.sku, regions: row.regions });
+    if (!listed) added.push(row.sku);
+    else if (row.regions && row.regions.join(",") !== current.get(row.sku)!.join(",")) regionChanges++;
+  }
+
+  const inFile = new Set(parsed.rows.map((r) => r.sku));
+  const keep = existing.map((r) => r.sku).filter((sku) => !inFile.has(sku) && !deleting.has(sku));
+  const finalOrder = [...writes.map((w) => w.sku), ...keep];
+  const currentOrder = existing.map((r) => r.sku).filter((sku) => !deleting.has(sku));
+  const reordered = finalOrder.filter((sku) => current.has(sku)).join("\n") !== currentOrder.join("\n");
+
+  if (!writes.length && !sync.deletes.length) return { data: null, error: "The exported sheet has no SKUs under the header" };
+
+  return {
+    data: {
+      total: parsed.rows.length,
+      added,
+      regionChanges,
+      reordered,
+      keptSinceExport: keep.length,
+      errors,
+      warnings: parsed.warnings,
+      sync,
+      writes,
+      keep,
+    },
+    error: null,
+  };
+}
+
+/**
+ * Imports a Master List export as the new truth: the list follows the file's order (SKUs added
+ * on the page since the export go after it), each row's Regions are set as written, new SKUs are
+ * added, and SKUs removed from the file are deleted. Re-reads the file rather than trusting the
+ * preview.
+ */
+export async function applyMasterListSync(formData: FormData) {
+  const { error } = await requirePageEdit();
+  if (error) return { data: null, error };
+
+  const { workbook, error: readError } = await readSkuWorkbook(formData);
+  if (!workbook) return { data: null, error: readError };
+  if (!readExportMarker(workbook, "master-list")) {
+    return { data: null, error: "This file wasn't exported from the Master List" };
+  }
+  const planned = await planMasterListSync(workbook);
+  if (!planned.data) return { data: null, error: planned.error };
+  const { writes, keep, sync } = planned.data;
+
+  const service = createServiceClient();
+  // Rows that set regions, and rows that only move (a skipped row, or a SKU kept since the
+  // export), go in separate upserts: a column missing from some rows of one upsert would be reset.
+  const withRegions = writes.flatMap((w, i) => (w.regions ? [{ sku: w.sku, position: i, regions: w.regions }] : []));
+  const positionOnly = [
+    ...writes.flatMap((w, i) => (w.regions ? [] : [{ sku: w.sku, position: i }])),
+    ...keep.map((sku, j) => ({ sku, position: writes.length + j })),
+  ];
+  for (const batch of [withRegions, positionOnly]) {
+    for (let i = 0; i < batch.length; i += 500) {
+      const { error: upsertError } = await service
+        .from("sku_master_list")
+        .upsert(batch.slice(i, i + 500), { onConflict: "sku" });
+      if (upsertError) return { data: null, error: upsertError.message };
+    }
+  }
+
+  const deleteSkus = sync.deletes.map((d) => d.key);
+  for (let i = 0; i < deleteSkus.length; i += 200) {
+    const { error: delError } = await service.from("sku_master_list").delete().in("sku", deleteSkus.slice(i, i + 200));
+    if (delError) return { data: null, error: delError.message };
+  }
+
+  return {
+    data: { added: planned.data.added.length, deleted: deleteSkus.length, regionChanges: planned.data.regionChanges },
+    error: null,
+  };
 }

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { SyncNotice } from "@/components/import-export/sync-notice";
 import { importSourcingRequests, previewSourcingImport } from "@/lib/actions/sourcing";
 import {
   SOURCING_IMPORT_COLUMNS,
@@ -67,7 +68,7 @@ export function ImportRequestsSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onImported: (result: { added: number; skipped: number }) => void;
+  onImported: (result: { added: number; updated: number; deleted: number; skipped: number }) => void;
 }) {
   const t = useT();
   const [dragging, setDragging] = useState(false);
@@ -117,6 +118,14 @@ export function ImportRequestsSheet({
   }
 
   const toAdd = preview?.rows.length ?? 0;
+  const toUpdate = preview?.updates.length ?? 0;
+  const toDelete = preview?.sync.deletes.length ?? 0;
+  const changes = toAdd + toUpdate + toDelete;
+  const changedRows = preview
+    ? [...preview.rows.map((r) => ({ ...r, isNew: true })), ...preview.updates.map((r) => ({ ...r, isNew: false }))].sort(
+        (a, b) => a.line - b.line
+      )
+    : [];
 
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
@@ -192,6 +201,9 @@ export function ImportRequestsSheet({
               <dl className="grid grid-cols-3 gap-2">
                 {[
                   { label: t("sourcing.import.toAdd"), value: toAdd },
+                  { label: t("sourcing.import.toUpdate"), value: toUpdate },
+                  { label: t("sourcing.import.toDelete"), value: toDelete, bad: toDelete > 0 },
+                  { label: t("sourcing.import.unchanged"), value: preview.unchanged },
                   { label: t("sourcing.import.duplicates"), value: preview.duplicates.length },
                   { label: t("sourcing.import.skipped"), value: preview.errors.length, bad: preview.errors.length > 0 },
                 ].map((s) => (
@@ -205,16 +217,19 @@ export function ImportRequestsSheet({
                 ))}
               </dl>
 
+              <SyncNotice sync={preview.sync} />
+
               <IssueList title={t("sourcing.import.errorsTitle")} issues={preview.errors} tone="error" />
               <IssueList title={t("sourcing.import.duplicatesTitle")} issues={preview.duplicates} tone="muted" />
               <IssueList title={t("sourcing.import.warningsTitle")} issues={preview.warnings} tone="warn" />
 
-              {toAdd > 0 && (
+              {changedRows.length > 0 && (
                 <div className="max-h-[45vh] overflow-auto rounded-md border border-border">
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
                       <tr>
                         <th className="px-3 py-1.5 font-medium">{t("sourcing.import.colRow")}</th>
+                        <th className="px-3 py-1.5 font-medium">{t("sourcing.import.colChange")}</th>
                         <th className="px-3 py-1.5 font-medium">{t("sourcing.import.colProduct")}</th>
                         <th className="px-3 py-1.5 font-medium">{t("sourcing.import.colRequirements")}</th>
                         <th className="px-3 py-1.5 font-medium">{t("sourcing.import.colLinks")}</th>
@@ -223,9 +238,19 @@ export function ImportRequestsSheet({
                       </tr>
                     </thead>
                     <tbody>
-                      {preview.rows.map((r) => (
+                      {changedRows.map((r) => (
                         <tr key={r.line} className="border-t border-border align-top">
                           <td className="px-3 py-1.5 text-xs text-muted-foreground tabular-nums">{r.line}</td>
+                          <td className="px-3 py-1.5 text-xs">
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 font-medium",
+                                r.isNew ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                              )}
+                            >
+                              {r.isNew ? t("sourcing.import.changeNew") : t("sourcing.import.changeUpdate")}
+                            </span>
+                          </td>
                           <td className="px-3 py-1.5 font-medium break-words">{r.name}</td>
                           <td className="px-3 py-1.5 text-xs">
                             <p className="line-clamp-3 whitespace-pre-line" title={r.description}>
@@ -253,12 +278,14 @@ export function ImportRequestsSheet({
               {t("sourcing.import.startOver")}
             </Button>
           )}
-          <Button onClick={apply} disabled={!preview || toAdd === 0 || pending}>
+          <Button onClick={apply} disabled={!preview || changes === 0 || pending}>
             {pending && preview
               ? t("sourcing.import.importing")
-              : preview && toAdd === 0
+              : preview && changes === 0
                 ? t("sourcing.import.nothingToAdd")
-                : t("sourcing.import.importCount", { count: toAdd })}
+                : toUpdate + toDelete > 0
+                  ? t("sourcing.import.applyChanges", { count: changes })
+                  : t("sourcing.import.importCount", { count: toAdd })}
           </Button>
         </SheetFooter>
       </SheetContent>

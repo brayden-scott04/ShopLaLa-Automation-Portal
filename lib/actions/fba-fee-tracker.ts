@@ -392,8 +392,15 @@ export async function resetTrueDimsToAmazon(sku: string): Promise<{ data: TrueDi
 }
 
 export interface BulkDimsResult {
+  /** SKUs whose true dimensions are written (or would be, on a preview). */
   updated: number;
+  /** Of those, SKUs that had no true dimensions yet. */
+  added: number;
+  /** Rows that match what's stored, left alone so their source (Amazon / Manual) doesn't change. */
+  unchanged: number;
   skipped: { row: number; sku: string | null; reason: string }[];
+  /** True when nothing was written: formData "dryRun" = "1". */
+  dryRun: boolean;
 }
 
 /**
@@ -402,6 +409,11 @@ export interface BulkDimsResult {
  * columns (any order, any case); plain "Length" etc. headers work too. Outer
  * carton columns are ignored. Units default to inches and pounds; a header
  * mentioning cm / kg / oz / g is converted.
+ *
+ * With formData "dryRun" = "1" it only reports what it would do (the upload's
+ * preview). Rows matching what's stored are never rewritten, and a row with a SKU
+ * but no measurements (an exported SKU that has none yet) is passed over, so the
+ * page's Export can be uploaded back as it is.
  */
 export async function bulkUpdateTrueDims(
   formData: FormData
@@ -482,6 +494,7 @@ export async function bulkUpdateTrueDims(
       skipped.push({ row: i + 1, sku: null, reason: "Missing SKU" });
       continue;
     }
+    if (own.slice(1).every((c) => c == null || String(c).trim() === "")) continue;
     const dims: DimsInput = {
       length_in: round(Number(r[cols.l]) * lf.l, 2),
       width_in: round(Number(r[cols.w]) * lf.w, 2),
@@ -508,17 +521,46 @@ export async function bulkUpdateTrueDims(
     });
   }
 
-  if (rows.length === 0) return { data: { updated: 0, skipped }, error: null };
+  const client = await createClient();
+  const stored = await selectAll<TrueDims>((from, to) =>
+    client
+      .from("fba_fee_true_dims")
+      .select("sku, length_in, width_in, height_in, weight_lb, source, updated_by, updated_at")
+      .eq("country_code", COUNTRY)
+      .order("sku")
+      .range(from, to)
+      .returns<TrueDims[]>()
+  );
+  if (stored.error) return { data: null, error: stored.error };
+  const storedBySku = new Map(stored.data.map((d) => [d.sku, d]));
+  const same = (a: number | null | undefined, b: unknown) => a != null && Math.abs(Number(a) - Number(b)) < 1e-6;
+  let added = 0;
+  const changed = rows.filter((r) => {
+    const prior = storedBySku.get(r.sku as string);
+    if (!prior) {
+      added++;
+      return true;
+    }
+    return !(
+      same(prior.length_in, r.length_in) &&
+      same(prior.width_in, r.width_in) &&
+      same(prior.height_in, r.height_in) &&
+      same(prior.weight_lb, r.weight_lb)
+    );
+  });
+  const result = { updated: changed.length, added, unchanged: rows.length - changed.length, skipped };
+  const dryRun = formData.get("dryRun") === "1";
+  if (dryRun || changed.length === 0) return { data: { ...result, dryRun }, error: null };
 
   const service = createServiceClient();
-  for (let i = 0; i < rows.length; i += 500) {
+  for (let i = 0; i < changed.length; i += 500) {
     const { error: dbError } = await service
       .from("fba_fee_true_dims")
-      .upsert(rows.slice(i, i + 500), { onConflict: "country_code,sku" });
+      .upsert(changed.slice(i, i + 500), { onConflict: "country_code,sku" });
     if (dbError) return { data: null, error: dbError.message };
   }
 
-  return { data: { updated: rows.length, skipped }, error: null };
+  return { data: { ...result, dryRun: false }, error: null };
 }
 
 export async function updateAlertStatus(

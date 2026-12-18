@@ -622,6 +622,7 @@ The portal writes to these tables in only two ways, both in `lib/actions/fba-fee
 > - The rate card (`US_RATE_CARD`) is 2026 US non-apparel, verified number-for-number against Amazon's official Seller Central fee page (2026-10-01). It has non-peak tables plus a `peak` card (Oct 15, 2026 – Jan 14, 2027) picked by date, with the 3.5% fuel surcharge added on top from 2026-04-17. **Update the non-peak card by hand every January 15, and replace `peak` each autumn.**
 > - The page self-checks by running the calculator on *Amazon's* dimensions and comparing the result with Amazon's fee.
 > - If that match rate falls below 80%, the page shows a warning. That usually means the rate card or peak card is stale.
+> - **Disposal fee** (`US_DISPOSAL_RATE_CARD`, `expectedDisposalFee()`): per unit, by standard vs bulky/XL and shipping weight (rounded up to 0.1 lb for standard ≤ 1 lb, else the whole lb). No peak card, no fuel surcharge. Removal orders cost the same. Pasted from Seller Central 2026-12-18; check it every January 15 too. The table's sortable **Disposal** column bills on *Amazon's* dimensions and reported tier (what Amazon would actually charge) and turns amber when it exceeds the FBA fee. `FeeResult.disposalFee` gives the same fee for our true dimensions (detail panel and CSV). These are estimates only: actual disposal charges (Removal Order Detail report) are not pulled yet.
 
 ### Trends (Best Sellers Rank) tables
 
@@ -849,8 +850,9 @@ the end). All four tables have RLS on with **no policies**; reads and writes use
 - The quote template is a static file, `public/sourcing/quote-template.xlsx`. The parser matches its Chinese headers
   literally, so changing the template means changing `COLUMNS_V2` / the block offsets in `readFactoryQuotes()`.
 - **Import products from Excel** (`previewSourcingImport` → `importSourcingRequests`) is the separate bulk *new-product*
-  list (`lib/sourcing-import.ts`, template `GET /api/sourcing/template`); unchanged by v2 apart from i18n. Its per-column
-  notes and per-row parser messages are still English.
+  list (`lib/sourcing-import.ts`, template `GET /api/sourcing/template`). Rows without a Portal ID are new requests;
+  rows with one (from **Export**) update that product and need only a name; products removed from an exported file
+  are deleted. Its per-column notes and per-row parser messages are still English.
 
 ### Price List (`sku_price_ranges`)
 
@@ -873,7 +875,7 @@ Backs `/market-ops/price-list` (Market Ops, below Products). For every US SKU it
   - It is the price Amazon reported each day, not a log of who changed it. Range (Low/Ideal/High) edits still keep only the latest `range_updated_at` / `by`.
 - **Adding SKUs** (edit access; all writes go to `sku_price_ranges` only, never the Master List):
   - **Add SKU** dialog → `addPriceListSku`. It refuses a SKU that already has a range row.
-  - **Import from Excel** → `previewPriceListImport` → `importPriceList`. The import **re-uploads and re-parses the file** rather than trusting preview rows from the browser. It upserts by SKU and never deletes. A blank cell keeps the stored value and `clear` empties it. A row with a bad value, or one that would break Low ≤ Ideal ≤ High, is skipped and the rest import.
+  - **Import from Excel** → `previewPriceListImport` → `importPriceList`. The import **re-uploads and re-parses the file** rather than trusting preview rows from the browser. It upserts by SKU. A blank cell keeps the stored value and `clear` empties it. A file from **Export** is the new truth instead: blank clears, and SKUs removed from it lose their range row (see "Export → edit → import"). A row with a bad value, or one that would break Low ≤ Ideal ≤ High, is skipped and the rest import.
   - **Download template** → `GET /api/price-list/template` (view access), built by `lib/xlsx/price-list-template.ts`.
   - The columns, header aliases and per-cell validation live in one place, `lib/price-list-import.ts` (`IMPORT_COLUMNS`, `parseRowCells`), shared by the template, the parser and the Add SKU dialog. Add a column there, not in three places.
   - A SKU added here that isn't on the Master List still shows, at the end of the list (ranges-only rows).
@@ -905,6 +907,36 @@ parser recognises (named on each spec), so change the two together.**
 - Master List, Price Change Plans and PPC parse **every sheet**, so their templates are a single sheet with the
   example in the guide. The others read only the first sheet and also get "Example" and "Instructions" tabs.
 - PPC's template pre-fills all 144 slots, plus the marketplace from `?country=`.
+
+### Export → edit → import ("Export" buttons)
+
+Every page with an Excel import also has an **Export** button (`ExportButton` in
+`components/import-export/export-button.tsx`, view access): `GET /api/exports/<kind>` (`lib/xlsx/exports.ts`)
+writes the page's current data into the same layout as its template, so staff can edit the file and upload it
+through the page's usual import. Kinds: `products`, `price-list`, `master-list`, `sourcing`, `fba-true-dims`,
+`price-change-plans`. Listing Score's own Excel export and PPC's daily cap export (now with a Marketplace column
+and a blank row above Total) already re-import, so they have no entry.
+
+- **The export marker** (`lib/xlsx/export-marker.ts`): a `veryHidden` sheet `_portal_export` holding the kind,
+  who exported it, when, and the key of every exported row (SKU; Sourcing uses the product id, written to a
+  "Portal ID" column). Parsers that read every sheet must use `dataSheetNames()` to skip it.
+- **Only an exported file deletes** (`planDeletes()` in `lib/import-sync.ts`): rows that were in the export, are
+  gone from the file, and still exist are deleted. Rows added on the page after the export aren't in the key list,
+  so they're kept; a row skipped for a bad value still counts as present. A file without the marker (the blank
+  template, or any other sheet) only adds and updates, as before. The preview shows it with `<SyncNotice>`.
+- **Deletes apply on Products, Price List (the range row), Master List and Sourcing** (product + factories,
+  quotes, photos; History never). FBA true dims, Listing Score notes, Price Change Plans and PPC never delete:
+  the user chose to leave rows missing from the file alone there.
+- In an exported Price List file a blank cell **clears** (the file holds every value); elsewhere blank keeps.
+  Products writes `Unassigned` (`UNASSIGNED_FACTORY`) for a SKU with no factory, so it doesn't inherit the row above.
+- Master List: an export is read exactly (SKU + Regions, `parseRegionsCell`) instead of by column detection, and
+  `applyMasterListSync` sets the file's order and regions (SKUs added since the export go after it).
+- Price Change Plans: **Import changes** (`plan-sync-sheet.tsx` → `lib/actions/price-plan-sync.ts`) updates
+  target/step of active plans and starts plans for new rows via `createBulkPricePlans`. It never cancels.
+- FBA true dims and Listing Score notes now **preview first** (`dryRun`), and rows equal to what's stored are
+  skipped, so an untouched export changes nothing (FBA's source doesn't flip to Manual). FBA exports cm/kg at full
+  precision so values convert back exactly.
+- Every import that changes data still re-reads the uploaded file on apply rather than trusting the preview.
 
 ### Launch Checklist (`launch_products`, `launch_steps`)
 
@@ -950,8 +982,8 @@ Backs `/market-ops/products`: the factory price list, in RMB, grouped by factory
 - This table is independent of `sku_master_list`. A SKU can be in one without the other.
 - Server actions are in `lib/actions/product-prices.ts`. Shared types, `formatRmb` and the sheet parser (`parsePriceMatrix`) are in `lib/product-prices.ts`.
 - Writes need `isAllowed(…, "marketOps", "products")`. `getPriceForSku` only needs a session, because the Master List SKU dialog shows the price to everyone.
-- **Excel import** (`parsePriceExcel` → preview → `importProductPrices`):
-  - It upserts by SKU and **never deletes**.
+- **Excel import** (`parsePriceExcel` → preview → `importProductPrices(formData)`, which re-parses the file):
+  - It upserts by SKU. It only deletes SKUs removed from a file made by **Export** (see "Export → edit → import").
   - Detail columns are written only if the sheet has that header, so an older Factory/SKU/Price file leaves them alone. A blank cell under a header that is present clears the value.
   - A blank factory cell inherits the factory above it.
   - Factories that aren't in Partners are **created there automatically**, matched to `short_name` case-insensitively.
@@ -968,7 +1000,7 @@ Backs `/market-ops/master-list`: `id`, `sku` (UNIQUE, case-sensitive), `position
 - **Drag:** dragging inside a tab reorders that subset within the slots it already holds, so hidden SKUs never move.
 - **Adding SKUs:**
   - + Add SKUs and Pull from Amazon tag new SKUs with the ticked regions, and only ever *add* regions to SKUs that are already listed.
-  - Excel import adds SKUs as Uncategorised.
+  - Excel import adds SKUs as Uncategorised, except a file from **Export**, whose Regions column is applied.
 - **Changing a SKU's regions:** use the row tag (`setSkuRegions`).
 - `replaceSkus` and `reorderSkus` never write `regions`.
 

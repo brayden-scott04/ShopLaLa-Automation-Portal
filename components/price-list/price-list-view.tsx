@@ -30,6 +30,7 @@ import {
   primaryBtn,
   secondaryBtn,
 } from "./price-list-import";
+import { ExportButton } from "@/components/import-export/export-button";
 
 const inputClass =
   "rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -193,20 +194,23 @@ export function PriceListView({
 
   return (
     <div className="space-y-4 p-6 md:p-8">
-      {canEdit && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {notice && <p className="mr-auto text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
-          <DownloadTemplateLink />
-          <button type="button" onClick={() => setImportOpen(true)} className={secondaryBtn}>
-            <Upload className="size-4" />
-            Import from Excel
-          </button>
-          <button type="button" onClick={() => setAddOpen(true)} className={primaryBtn}>
-            <Plus className="size-4" />
-            Add SKU
-          </button>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {notice && <p className="mr-auto text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
+        <ExportButton kind="price-list" buttonClass={secondaryBtn} />
+        {canEdit && (
+          <>
+            <DownloadTemplateLink />
+            <button type="button" onClick={() => setImportOpen(true)} className={secondaryBtn}>
+              <Upload className="size-4" />
+              Import from Excel
+            </button>
+            <button type="button" onClick={() => setAddOpen(true)} className={primaryBtn}>
+              <Plus className="size-4" />
+              Add SKU
+            </button>
+          </>
+        )}
+      </div>
 
       {/* Status filters double as the summary. */}
       <div className="flex flex-wrap gap-2">
@@ -417,9 +421,10 @@ export function PriceListView({
           <ImportPriceListSheet
             open={importOpen}
             onOpenChange={setImportOpen}
-            onImported={({ written, skipped }) => {
+            onImported={({ written, deleted, skipped }) => {
               setNotice(
                 `Imported ${written} SKU${written === 1 ? "" : "s"}` +
+                  (deleted ? `, deleted ${deleted} range${deleted === 1 ? "" : "s"}` : "") +
                   (skipped ? `, ${skipped} row${skipped === 1 ? "" : "s"} skipped` : "")
               );
               load();

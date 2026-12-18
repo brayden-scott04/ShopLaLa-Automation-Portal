@@ -27,6 +27,11 @@ function to12Hour(slot: string): string {
  * accumulation), then displayed in plain midnight order — matching exactly
  * how the on-page table itself computes and re-sorts its rows, so the
  * exported numbers never disagree with what staff see on screen.
+ *
+ * The file can be edited and uploaded back through the card's Upload Excel
+ * (analyzeScheduleImport): the Marketplace column tells it which card the rows
+ * belong to, and the blank row above Total ends the schedule so the total is
+ * never read as a slot.
  */
 export async function buildDailyCapExport(
   countryCode: string,
@@ -43,6 +48,7 @@ export async function buildDailyCapExport(
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(`${countryCode} Daily Budget Cap`);
   sheet.columns = [
+    { header: "Marketplace", key: "marketplace", width: 13 },
     { header: "Slot", key: "slot", width: 12 },
     { header: "Amount ($)", key: "amount", width: 14 },
     { header: "Running total", key: "runningTotal", width: 16 },
@@ -56,7 +62,7 @@ export async function buildDailyCapExport(
     const runningTotal = runningTotalsBySlot.get(slot) ?? 0;
     total += amount;
 
-    const row = sheet.addRow({ slot: to12Hour(slot), amount, runningTotal });
+    const row = sheet.addRow({ marketplace: countryCode, slot: to12Hour(slot), amount, runningTotal });
     if (previousAmount !== null && amount !== previousAmount) {
       row.eachCell((cell) => {
         cell.fill = CHANGE_FILL;
@@ -65,6 +71,7 @@ export async function buildDailyCapExport(
     previousAmount = amount;
   }
 
+  sheet.addRow({});
   const totalRow = sheet.addRow({ slot: "Total", amount: total, runningTotal: null });
   totalRow.font = { bold: true };
   totalRow.eachCell((cell) => {

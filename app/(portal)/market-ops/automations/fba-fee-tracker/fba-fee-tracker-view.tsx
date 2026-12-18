@@ -51,6 +51,7 @@ import {
 } from "@/lib/actions/fba-fee-tracker";
 import { useCanEdit } from "@/components/item-access";
 import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
+import { ExportButton } from "@/components/import-export/export-button";
 import {
   ALERT_KIND_LABELS,
   ALERT_STATUS_LABELS,
@@ -62,9 +63,11 @@ import {
 } from "@/lib/fba-fee-tracker-constants";
 import {
   SIZE_TIER_LABELS,
+  expectedDisposalFee,
   expectedFbaFee,
   isStandardTier,
   normalizeAmazonTier,
+  type DisposalResult,
   type FeeResult,
 } from "@/lib/fba-fee-calculator";
 
@@ -84,12 +87,16 @@ interface Row {
   expected: FeeResult | null;
   gap: number | null;
   gapPct: number | null;
+  /** Disposal fee per unit on Amazon's dimensions and tier, i.e. what Amazon would charge. */
+  disposal: DisposalResult | null;
+  /** Disposal fee ÷ Amazon's FBA fee. */
+  disposalRatio: number | null;
   alert: FeeAlert | null;
   /** 0 = fine, 1 = fee moved, 2 = overcharged vs expected, 3 = re-measured / tier change. */
   severity: number;
 }
 
-type SortKey = "severity" | "sku" | "fee" | "delta" | "expected" | "gap";
+type SortKey = "severity" | "sku" | "fee" | "delta" | "disposal" | "expected" | "gap";
 type Filter = "all" | "flagged";
 
 const money = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
@@ -164,6 +171,17 @@ function buildRows(o: FbaFeeOverview): Row[] {
     const gap = expected && snap.fee_per_unit != null ? snap.fee_per_unit - expected.fee : null;
     const gapPct = gap != null && expected && expected.fee > 0 ? (gap / expected.fee) * 100 : null;
 
+    const disposal =
+      snap.longest_in != null && snap.median_in != null && snap.shortest_in != null && snap.weight_lb != null
+        ? expectedDisposalFee({
+            sidesIn: [snap.longest_in, snap.median_in, snap.shortest_in],
+            weightLb: snap.weight_lb,
+            tier: normalizeAmazonTier(snap.size_tier),
+          })
+        : null;
+    const disposalRatio =
+      disposal && snap.fee_per_unit != null && snap.fee_per_unit > 0 ? disposal.fee / snap.fee_per_unit : null;
+
     const alert = alertBySku.get(snap.sku) ?? null;
     const reMeasured = alert?.cause === "dims_changed" || tierChanged;
     const severity = reMeasured
@@ -187,6 +205,8 @@ function buildRows(o: FbaFeeOverview): Row[] {
       expected,
       gap,
       gapPct,
+      disposal,
+      disposalRatio,
       alert,
       severity,
     };
@@ -264,6 +284,8 @@ export default function FbaFeeTrackerView() {
           return r.snap.fee_per_unit ?? -Infinity;
         case "delta":
           return r.deltaPct ?? -Infinity;
+        case "disposal":
+          return r.disposal?.fee ?? -Infinity;
         case "expected":
           return r.expected?.fee ?? -Infinity;
         case "gap":
@@ -319,6 +341,8 @@ export default function FbaFeeTrackerView() {
       "Amazon FBA fee",
       `Fee ${overview?.baselineDate ?? ""}`,
       "Change %",
+      "Disposal fee/unit (Amazon dims)",
+      "Disposal vs FBA fee (x)",
       "True L (in)",
       "True W (in)",
       "True H (in)",
@@ -326,6 +350,7 @@ export default function FbaFeeTrackerView() {
       "True dims source",
       "Expected tier",
       "Expected fee",
+      "Expected disposal fee/unit",
       "Gap $",
       "Gap %",
     ];
@@ -346,6 +371,8 @@ export default function FbaFeeTrackerView() {
         r.snap.fee_per_unit,
         r.baselineFee,
         r.deltaPct?.toFixed(1),
+        r.disposal?.fee,
+        r.disposalRatio?.toFixed(2),
         r.trueDims?.length_in,
         r.trueDims?.width_in,
         r.trueDims?.height_in,
@@ -353,6 +380,7 @@ export default function FbaFeeTrackerView() {
         r.trueDims?.source,
         r.expected ? SIZE_TIER_LABELS[r.expected.sizeTier] : null,
         r.expected?.fee,
+        r.expected?.disposalFee,
         r.gap?.toFixed(2),
         r.gapPct?.toFixed(1),
       ]
@@ -601,6 +629,7 @@ export default function FbaFeeTrackerView() {
                       </Button>
                     </>
                   )}
+                  <ExportButton kind="fba-true-dims" size="sm" label="Export true dimensions" />
                   <Button size="sm" variant="outline" onClick={exportCsv}>
                     <Download /> Export CSV
                   </Button>
@@ -617,6 +646,7 @@ export default function FbaFeeTrackerView() {
                       <th className="px-3 py-2 text-left font-medium">Size tier</th>
                       <SortTh label="FBA fee" k="fee" align="right" {...{ sortKey, sortDesc, toggleSort }} />
                       <SortTh label="Change" k="delta" align="right" {...{ sortKey, sortDesc, toggleSort }} />
+                      <SortTh label="Disposal" k="disposal" align="right" {...{ sortKey, sortDesc, toggleSort }} />
                       <th className="px-3 py-2 text-left font-medium">True dimensions</th>
                       <SortTh label="Expected" k="expected" align="right" {...{ sortKey, sortDesc, toggleSort }} />
                       <SortTh label="Gap" k="gap" align="right" {...{ sortKey, sortDesc, toggleSort }} />
@@ -625,7 +655,7 @@ export default function FbaFeeTrackerView() {
                   <tbody>
                     {visibleRows.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
+                        <td colSpan={10} className="px-3 py-8 text-center text-muted-foreground">
                           No SKUs match.
                         </td>
                       </tr>
@@ -678,6 +708,18 @@ export default function FbaFeeTrackerView() {
                             >
                               {pct(r.deltaPct)}
                             </td>
+                            <td className="px-3 py-2 text-right tabular-nums">
+                              <div
+                                className={cn(
+                                  r.disposalRatio != null && r.disposalRatio > 1 && "font-medium text-amber-600 dark:text-amber-400"
+                                )}
+                              >
+                                {money(r.disposal?.fee)}
+                              </div>
+                              {r.disposalRatio != null && (
+                                <div className="text-xs text-muted-foreground">{r.disposalRatio.toFixed(1)}× FBA fee</div>
+                              )}
+                            </td>
                             <td className="px-3 py-2 text-xs whitespace-nowrap">
                               {r.trueDims ? (
                                 <>
@@ -717,7 +759,7 @@ export default function FbaFeeTrackerView() {
                           </tr>
                           {open && (
                             <tr className="border-t border-border bg-muted/30">
-                              <td colSpan={9} className="px-4 py-4">
+                              <td colSpan={10} className="px-4 py-4">
                                 <SkuDetail row={r} onSaved={reload} onError={setError} />
                               </td>
                             </tr>
@@ -732,6 +774,9 @@ export default function FbaFeeTrackerView() {
                 Expected fee uses Amazon&apos;s official 2026 US rate card (non-apparel): peak rates
                 from Oct 15 to Jan 14 and non-peak rates otherwise. It adds the 3.5% fuel surcharge
                 and uses the price band of the current selling price and our true dimensions.
+                Disposal is the per-unit fee to dispose of (or remove) one unit on Amazon&apos;s
+                dimensions and size tier, from Amazon&apos;s US disposal rate card. It has no peak
+                rates and no fuel surcharge. Amber means disposal costs more than the FBA fee.
               </p>
             </CardContent>
           </Card>
@@ -995,6 +1040,13 @@ function SkuDetail({
             {row.calcMatches ? " ✓" : ". Doesn't match, so treat this SKU's expected fee with caution."}
           </p>
         )}
+        {row.disposal && (
+          <p className="text-xs text-muted-foreground">
+            Disposal fee on Amazon&apos;s dimensions: {money(row.disposal.fee)}/unit (
+            {SIZE_TIER_LABELS[row.disposal.sizeTier]}, billed at {row.disposal.billedWeightLb} lb). Disposing of 10
+            units costs about {money(row.disposal.fee * 10)}, 100 units about {money(row.disposal.fee * 100)}.
+          </p>
+        )}
       </div>
 
       <div className="space-y-3">
@@ -1042,6 +1094,10 @@ function SkuDetail({
             <div className="mt-2">
               Expected fee <span className="text-lg font-semibold">{money(preview.fee)}</span>{" "}
               <span className="text-muted-foreground">vs. Amazon {money(row.snap.fee_per_unit)}</span>
+            </div>
+            <div className="mt-1">
+              Disposal fee <span className="font-semibold">{money(preview.disposalFee)}</span>/unit{" "}
+              <span className="text-muted-foreground">vs. {money(row.disposal?.fee)} on Amazon&apos;s dimensions</span>
             </div>
           </div>
         )}
@@ -1145,7 +1201,8 @@ function UploadDimsDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  function upload() {
+  /** First a preview (dryRun), then the same file again to apply it. */
+  function upload(apply: boolean) {
     const file = fileRef.current?.files?.[0];
     if (!file) {
       setError("Choose a file first");
@@ -1153,17 +1210,18 @@ function UploadDimsDialog({
     }
     const fd = new FormData();
     fd.append("file", file);
+    if (!apply) fd.append("dryRun", "1");
     setError(null);
-    setResult(null);
     startTransition(async () => {
       const { data, error } = await bulkUpdateTrueDims(fd);
       if (error) setError(error);
       else {
         setResult(data);
-        if (data && data.updated > 0) onUploaded();
+        if (data && !data.dryRun && data.updated > 0) onUploaded();
       }
     });
   }
+  const previewing = result?.dryRun === true;
 
   return (
     <Dialog
@@ -1183,19 +1241,31 @@ function UploadDimsDialog({
             An Excel or CSV file with a header row of <b>SKU</b>, <b>Inner Box Width (cm)</b>,{" "}
             <b>Inner Box Length (cm)</b>, <b>Inner Box Height (cm)</b> and{" "}
             <b>Inner Box Weight (kg)</b>. Outer Carton and Qty columns are ignored. Centimetres and
-            kilograms are converted to inches and pounds. Every row replaces that SKU&apos;s true
-            dimensions and marks them Manual.
+            kilograms are converted to inches and pounds. Every changed row replaces that SKU&apos;s true
+            dimensions and marks them Manual. Rows that match what&apos;s saved, or have no measurements, are left
+            alone, so the page&apos;s Export can be edited and uploaded back. You&apos;ll see a preview first.
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-3">
-          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="text-sm" />
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="text-sm"
+            onChange={() => {
+              setResult(null);
+              setError(null);
+            }}
+          />
           {!result && <TemplateHint kind="fba-true-dims" />}
           {error && <p className="text-sm text-destructive">{error}</p>}
           {result && (
             <div className="space-y-2 text-sm">
               <p>
-                Updated <span className="font-medium">{result.updated}</span> SKU(s).
-                {result.skipped.length > 0 && ` Skipped ${result.skipped.length}:`}
+                {previewing ? "Will update " : "Updated "}
+                <span className="font-medium">{result.updated}</span> SKU(s)
+                {result.added > 0 && ` (${result.added} new)`}. {result.unchanged} unchanged.
+                {result.skipped.length > 0 && ` ${previewing ? "Will skip" : "Skipped"} ${result.skipped.length}:`}
               </p>
               {result.skipped.length > 0 && (
                 <ul className="max-h-40 space-y-0.5 overflow-y-auto text-xs text-muted-foreground">
@@ -1212,9 +1282,15 @@ function UploadDimsDialog({
         </DialogBody>
         <DialogFooter>
           <DialogClose className="rounded-md px-3 py-1.5 text-sm font-medium hover:bg-accent">Close</DialogClose>
-          <Button size="sm" onClick={upload} disabled={pending}>
-            {pending ? "Uploading…" : "Upload"}
-          </Button>
+          {previewing ? (
+            <Button size="sm" onClick={() => upload(true)} disabled={pending || result.updated === 0}>
+              {pending ? "Saving…" : result.updated === 0 ? "Nothing to change" : `Apply ${result.updated} change(s)`}
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => upload(false)} disabled={pending}>
+              {pending ? "Reading…" : result ? "Preview another file" : "Preview"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

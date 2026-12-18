@@ -14,6 +14,7 @@ import { ConfirmDialog, QUOTE_TEMPLATE_NAME, QUOTE_TEMPLATE_URL, SourcingImg, fi
 import { ProductDialog } from "./product-dialog";
 import { ProductDetail } from "./product-detail";
 import { ImportRequestsSheet } from "./import-requests";
+import { ExportButton } from "@/components/import-export/export-button";
 
 export function SourcingView({ initialView, initialId }: { initialView: View; initialId: string | null }) {
   const t = useT();
@@ -92,6 +93,7 @@ export function SourcingView({ initialView, initialId }: { initialView: View; in
         <Button variant="outline" nativeButton={false} render={<a href={QUOTE_TEMPLATE_URL} download={QUOTE_TEMPLATE_NAME} />}>
           <Download /> {t("sourcing.downloadTemplate")}
         </Button>
+        <ExportButton kind="sourcing" />
         <Button
           variant={view === "history" ? "secondary" : "outline"}
           onClick={() => {
@@ -252,8 +254,13 @@ export function SourcingView({ initialView, initialId }: { initialView: View; in
       <ImportRequestsSheet
         open={importing}
         onOpenChange={setImporting}
-        onImported={({ added, skipped }) => {
-          setStatus(t("sourcing.list.addedFromImport", { count: added }) + (skipped ? t("sourcing.list.skippedFromImport", { count: skipped }) : ""));
+        onImported={({ added, updated, deleted, skipped }) => {
+          setStatus(
+            (updated || deleted
+              ? t("sourcing.list.syncedFromImport", { added, updated, deleted })
+              : t("sourcing.list.addedFromImport", { count: added })) +
+              (skipped ? t("sourcing.list.skippedFromImport", { count: skipped }) : "")
+          );
           if (view !== "active") navigate("active", null);
           refresh();
         }}

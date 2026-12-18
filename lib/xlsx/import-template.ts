@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { addExportMarker, type ExportMarker } from "@/lib/xlsx/export-marker";
 
 /**
  * Shared builder for the "Download template" workbooks of pages whose upload reads a plain table
@@ -15,6 +16,9 @@ import ExcelJS from "exceljs";
  * Pages whose upload reads only the first sheet also get "Example" and "Instructions" sheets.
  * Pages whose upload scans every sheet (`singleSheet`) must not: an extra sheet would be read as
  * data, so their example sits in the guide instead.
+ *
+ * The same layout serves the page's Export (lib/xlsx/exports.ts): `prefill` holds the current
+ * data, `marker` marks the file as an export, and an empty `example` drops the Example sheet.
  */
 
 export interface TemplateColumn {
@@ -27,6 +31,8 @@ export interface TemplateColumn {
   numFmt?: string;
   /** Dropdown values. Typing something else is still allowed (the parser reports it). */
   list?: string[];
+  /** Shown for reference only (grey); the import never reads it. Keep these after the real columns. */
+  readOnly?: boolean;
 }
 
 export interface TemplateSpec {
@@ -43,8 +49,10 @@ export interface TemplateSpec {
   example: (string | number | null)[][];
   /** Optional extra guide sections, e.g. what each Tier code means. */
   sections?: { title: string; rows: [string, string][] }[];
-  /** Rows already filled in on the input sheet (PPC's 144 time slots). */
+  /** Rows already filled in on the input sheet (PPC's 144 time slots, or an export's data). */
   prefill?: (string | number | null)[][];
+  /** Marks the workbook as an export of the page (see lib/xlsx/export-marker.ts). */
+  marker?: ExportMarker;
   /** The upload reads every sheet: keep everything on one sheet. */
   singleSheet?: boolean;
   formattedRows?: number;
@@ -56,6 +64,8 @@ const GREEN_LIGHT = "FFE5EDE6";
 const EXAMPLE_FILL = "FFFFF8E1";
 const BORDER = "FFD0D7D1";
 const WHITE = "FFFFFFFF";
+const GREY = "FF8A8F8B";
+const GREY_TEXT = "FF6B706C";
 
 const fill = (argb: string) => ({ type: "pattern" as const, pattern: "solid" as const, fgColor: { argb } });
 
@@ -66,13 +76,14 @@ function styleHeader(ws: ExcelJS.Worksheet, columns: TemplateColumn[]) {
     const cell = header.getCell(i + 1);
     cell.value = c.header;
     cell.font = { bold: true, color: { argb: WHITE } };
-    cell.fill = fill(c.required ? GREEN_DARK : GREEN);
+    cell.fill = fill(c.readOnly ? GREY : c.required ? GREEN_DARK : GREEN);
     cell.alignment = { vertical: "middle" };
-    cell.note = (c.required ? "Required. " : "Optional. ") + c.note;
+    cell.note = `${requiredLabel(c)}. ${c.note}`;
   });
 }
 
-const requiredLabel = (c: TemplateColumn) => (c.required ? "Required" : "Optional");
+const requiredLabel = (c: TemplateColumn) =>
+  c.readOnly ? "For reference only, not read on import" : c.required ? "Required" : "Optional";
 
 export async function buildImportTemplate(spec: TemplateSpec): Promise<ArrayBuffer> {
   const { columns } = spec;
@@ -121,9 +132,12 @@ export async function buildImportTemplate(spec: TemplateSpec): Promise<ArrayBuff
   spec.prefill?.forEach((values, i) => {
     const row = ws.getRow(i + 2);
     values.forEach((v, j) => {
-      if (v !== null && v !== "") row.getCell(j + 1).value = v;
+      const cell = row.getCell(j + 1);
+      if (v !== null && v !== "") cell.value = v;
+      if (columns[j]?.readOnly) cell.font = { color: { argb: GREY_TEXT } };
     });
   });
+  if (spec.marker) addExportMarker(wb, spec.marker);
 
   // Guide, written cell by cell from row 2 so it never touches the header row or the table.
   let line = 2;
@@ -177,6 +191,7 @@ export async function buildImportTemplate(spec: TemplateSpec): Promise<ArrayBuff
   line++;
 
   if (spec.singleSheet) {
+    if (!spec.example.length) return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
     title("EXAMPLE: what filled-in rows look like (copy the style into the table on the left)", columns.length);
     guideRow(columns.map((c) => c.header), { head: true });
     for (const values of spec.example) guideRow(values, { bold: false, fillArgb: EXAMPLE_FILL });
@@ -184,6 +199,14 @@ export async function buildImportTemplate(spec: TemplateSpec): Promise<ArrayBuff
   }
 
   // ── Sheet 2: a filled-in example (never read: the upload reads only the first sheet) ──
+  if (spec.example.length) addExampleSheet(wb, spec);
+
+  addInstructionsSheet(wb, spec);
+  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+}
+
+function addExampleSheet(wb: ExcelJS.Workbook, spec: TemplateSpec) {
+  const { columns } = spec;
   const ex = wb.addWorksheet("Example", { views: [{ state: "frozen", ySplit: 1 }] });
   ex.columns = [...columns.map((c) => ({ width: c.width })), { width: 3 }, { width: 50 }];
   styleHeader(ex, columns);
@@ -202,8 +225,11 @@ export async function buildImportTemplate(spec: TemplateSpec): Promise<ArrayBuff
   note.alignment = { wrapText: true, vertical: "top" };
   note.fill = fill(GREEN_LIGHT);
   ex.mergeCells(1, columns.length + 2, 3, columns.length + 2);
+}
 
-  // ── Sheet 3: the guidance as a page of its own ──
+/** Sheet 3: the guidance as a page of its own. */
+function addInstructionsSheet(wb: ExcelJS.Workbook, spec: TemplateSpec) {
+  const { columns } = spec;
   const help = wb.addWorksheet("Instructions");
   help.columns = [{ width: 26 }, { width: 80 }, { width: 14 }];
   const sectionRows: number[] = [];
@@ -237,6 +263,4 @@ export async function buildImportTemplate(spec: TemplateSpec): Promise<ArrayBuff
     r.font = { bold: true };
     for (let i = 1; i <= 3; i++) r.getCell(i).fill = fill(GREEN_LIGHT);
   }
-
-  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
