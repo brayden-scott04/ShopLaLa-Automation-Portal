@@ -130,6 +130,19 @@ had it; the calendar tables got it from `sql/staff_rename_cascade_migration.sql`
 renamed person's JWT still holds the old username: `getMyPermissions()` reports
 `accountExists: false` and the portal layout redirects them to `/login`.
 
+**Export / Import access (Excel)**: admins get "Export access" and "Import access" on `/admin/users`.
+The export (`GET /api/admin/users/export`, `lib/xlsx/staff-access.ts`) has one row per account: Username,
+Role (reference only, never read back), then one column per gated page (`ACCESS_COLUMNS`, headed
+"Market Ops: Products") holding `Edit` / `View` / blank, plus the export marker (kind `staff-access`, keys =
+usernames). Import (`lib/actions/staff-access-import.ts`, `components/admin/staff-access-import-dialog.tsx`)
+previews first, then re-reads the file on apply:
+- Cells set levels; an unreadable cell keeps the stored level; `View` on a `noViewOnly` page counts as Edit.
+  Admin rows are ignored. Rows can't create accounts or rename them; unknown usernames are skipped and listed.
+- **A username removed from an exported file deletes that account** through `deleteStaffMember`, with all
+  their calendar events going to one person picked in the preview (default: the importer) or deleted.
+  Admins and the importer are never deleted; accounts created after the export are kept; a file without the
+  marker never deletes. Apply sends the previewed delete list and refuses if it no longer matches.
+
 ### Reading the session server-side
 
 ```typescript

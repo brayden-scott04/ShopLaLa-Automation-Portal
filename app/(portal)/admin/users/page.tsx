@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { ShieldCheck, UserPlus, KeyRound, Trash2, SlidersHorizontal, PencilLine } from "lucide-react";
+import { ShieldCheck, UserPlus, KeyRound, Trash2, SlidersHorizontal, PencilLine, Download, Upload } from "lucide-react";
+import { StaffAccessImportDialog } from "@/components/admin/staff-access-import-dialog";
 import { PageHeader } from "@/components/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -66,6 +67,8 @@ export default function ManageUsersPage() {
     }));
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [currentUsername, setCurrentUsername] = useState<string | null>(null);
   const [currentRole, setCurrentRole] = useState<Role>("user");
@@ -254,6 +257,12 @@ export default function ManageUsersPage() {
           </div>
         )}
 
+        {notice && (
+          <div className="rounded-md border border-emerald-300/60 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
+            {notice}
+          </div>
+        )}
+
         {/* Active Users */}
         <div>
           <div className="mb-4 flex items-center justify-between">
@@ -269,16 +278,41 @@ export default function ManageUsersPage() {
                 </p>
               )}
             </div>
-            <button
-              onClick={() => {
-                setShowCreate(true);
-                setCreateError(null);
-              }}
-              className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              <UserPlus className="size-4" />
-              {t("admin.createUser")}
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {isAdmin && (
+                <>
+                  <a
+                    href="/api/admin/users/export"
+                    download
+                    title={t("admin.exportAccessTitle")}
+                    className="flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-accent"
+                  >
+                    <Download className="size-4" />
+                    {t("admin.exportAccess")}
+                  </a>
+                  <button
+                    onClick={() => {
+                      setShowImport(true);
+                      setNotice(null);
+                    }}
+                    className="flex items-center gap-2 rounded-md border border-input px-4 py-2 text-sm font-medium hover:bg-accent"
+                  >
+                    <Upload className="size-4" />
+                    {t("admin.importAccess")}
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  setShowCreate(true);
+                  setCreateError(null);
+                }}
+                className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                <UserPlus className="size-4" />
+                {t("admin.createUser")}
+              </button>
+            </div>
           </div>
 
           <div className="rounded-lg border border-border">
@@ -437,6 +471,19 @@ export default function ManageUsersPage() {
           </div>
         </div>
       </div>
+
+      {/* Import access (Excel) Dialog */}
+      {showImport && isAdmin && (
+        <StaffAccessImportDialog
+          currentUsername={currentUsername}
+          onClose={() => setShowImport(false)}
+          onApplied={(message) => {
+            setShowImport(false);
+            setNotice(message);
+            reload();
+          }}
+        />
+      )}
 
       {/* Create User Dialog */}
       {showCreate && (
