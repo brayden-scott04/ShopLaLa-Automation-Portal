@@ -12,7 +12,9 @@ import {
   renameStaffMember,
   resetPassword,
   deleteStaffMember,
+  getDeletionPreview,
   getCurrentUser,
+  type DeletionPreview,
 } from "@/lib/actions/staff";
 import {
   type AccessLevel,
@@ -89,6 +91,9 @@ export default function ManageUsersPage() {
   // Delete dialog
   const [deleteTarget, setDeleteTarget] = useState<StaffMember | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletePreview, setDeletePreview] = useState<DeletionPreview | null>(null);
+  /** Calendar event id → new creator's username, or "" = delete the event. Missing = not chosen yet. */
+  const [eventTransfers, setEventTransfers] = useState<Record<string, string>>({});
 
   // Access (permissions) editor dialog
   const [accessTarget, setAccessTarget] = useState<StaffMember | null>(null);
@@ -164,11 +169,34 @@ export default function ManageUsersPage() {
     });
   }
 
+  function openDelete(member: StaffMember) {
+    setDeleteTarget(member);
+    setDeleteError(null);
+    setDeletePreview(null);
+    setEventTransfers({});
+    startTransition(async () => {
+      const { data, error } = await getDeletionPreview(member.id);
+      if (error) setDeleteError(error);
+      else setDeletePreview(data);
+    });
+  }
+
+  function transferAll(username: string) {
+    if (!deletePreview) return;
+    setEventTransfers(Object.fromEntries(deletePreview.createdEvents.map((e) => [e.id, username])));
+  }
+
+  const allEventsDecided =
+    deletePreview !== null && deletePreview.createdEvents.every((e) => e.id in eventTransfers);
+
   function handleDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !allEventsDecided) return;
     setDeleteError(null);
     startTransition(async () => {
-      const { error } = await deleteStaffMember(deleteTarget.id);
+      const transfers = Object.fromEntries(
+        Object.entries(eventTransfers).map(([id, username]) => [id, username || null])
+      );
+      const { error } = await deleteStaffMember(deleteTarget.id, transfers);
       if (error) {
         setDeleteError(error);
       } else {
@@ -380,10 +408,7 @@ export default function ManageUsersPage() {
                               )}
                               {isAdmin && !isSelf && (
                                 <button
-                                  onClick={() => {
-                                    setDeleteTarget(member);
-                                    setDeleteError(null);
-                                  }}
+                                  onClick={() => openDelete(member)}
                                   className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                                   title={t("admin.deleteUser")}
                                 >
@@ -628,11 +653,26 @@ export default function ManageUsersPage() {
       {/* Delete Confirm Dialog */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-lg">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-card p-6 shadow-lg">
             <h2 className="mb-1 text-lg font-semibold">{t("admin.deleteTitle")}</h2>
             <p className="mb-4 text-sm text-muted-foreground">
               {t("admin.deleteConfirm", { name: deleteTarget.username })}
             </p>
+
+            {!deletePreview && !deleteError && (
+              <p className="mb-4 text-sm text-muted-foreground">{t("admin.deleteLoading")}</p>
+            )}
+
+            {deletePreview && (
+              <DeleteEventTransfers
+                preview={deletePreview}
+                candidates={staff.map((m) => m.username).filter((u) => u !== deletePreview.username)}
+                transfers={eventTransfers}
+                onTransferAll={transferAll}
+                onChange={(id, username) => setEventTransfers((prev) => ({ ...prev, [id]: username }))}
+              />
+            )}
+
             {deleteError && (
               <p className="mb-3 text-sm text-destructive">{deleteError}</p>
             )}
@@ -645,16 +685,119 @@ export default function ManageUsersPage() {
               </button>
               <button
                 onClick={handleDelete}
-                disabled={isPending}
+                disabled={isPending || !allEventsDecided}
                 className="rounded-md bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50"
               >
-                {isPending ? t("common.deleting") : t("common.delete")}
+                {isPending && deletePreview ? t("common.deleting") : t("common.delete")}
               </button>
             </div>
           </div>
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The delete dialog's calendar section: every event the person created, each with a picker for
+ * who takes it over (or "Delete event"), plus a "Transfer all to" shortcut.
+ */
+function DeleteEventTransfers({
+  preview,
+  candidates,
+  transfers,
+  onTransferAll,
+  onChange,
+}: {
+  preview: DeletionPreview;
+  candidates: string[];
+  transfers: Record<string, string>;
+  onTransferAll: (username: string) => void;
+  onChange: (eventId: string, username: string) => void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const name = preview.username;
+  const selectClass =
+    "rounded-md border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-ring";
+
+  return (
+    <div className="mb-4 flex min-h-0 flex-col gap-3 text-sm">
+      {preview.createdEvents.length === 0 ? (
+        <p className="text-muted-foreground">{t("admin.deleteNoEvents", { name })}</p>
+      ) : (
+        <>
+          <p>{t("admin.deleteCreatedEvents", { name, count: preview.createdEvents.length })}</p>
+          <label className="flex items-center gap-2 text-xs font-medium">
+            {t("admin.deleteTransferAll")}
+            <select
+              className={selectClass}
+              value=""
+              onChange={(e) => e.target.value && onTransferAll(e.target.value === "__delete" ? "" : e.target.value)}
+            >
+              <option value="">{t("admin.deleteChooseUser")}</option>
+              {candidates.map((u) => (
+                <option key={u} value={u}>{u}</option>
+              ))}
+              <option value="__delete">{t("admin.deleteEventOption")}</option>
+            </select>
+          </label>
+          <div className="min-h-0 overflow-y-auto rounded-md border border-border">
+            <table className="w-full text-xs">
+              <tbody>
+                {preview.createdEvents.map((event) => {
+                  const choice = transfers[event.id];
+                  const hidden = choice && !event.calendarViewers.includes(choice);
+                  return (
+                    <tr key={event.id} className="border-b border-border last:border-0">
+                      <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+                        {formatDate(locale, event.eventDate)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <p className="font-medium">
+                          {event.title}
+                          {event.repeats && (
+                            <span className="ml-2 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                              {t("admin.deleteRepeats")}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-muted-foreground">{event.calendarName}</p>
+                        {hidden && (
+                          <p className="text-amber-600 dark:text-amber-400">
+                            {t("admin.deleteCannotSee", { name: choice, calendar: event.calendarName })}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <select
+                          className={cn(selectClass, choice === "" && "text-destructive")}
+                          value={choice === undefined ? "__unset" : choice === "" ? "__delete" : choice}
+                          onChange={(e) => onChange(event.id, e.target.value === "__delete" ? "" : e.target.value)}
+                        >
+                          {choice === undefined && (
+                            <option value="__unset" disabled>{t("admin.deleteChooseUser")}</option>
+                          )}
+                          {candidates.map((u) => (
+                            <option key={u} value={u}>{u}</option>
+                          ))}
+                          <option value="__delete">{t("admin.deleteEventOption")}</option>
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {preview.assignedEventCount > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t("admin.deleteAssignedNote", { name, count: preview.assignedEventCount })}
+        </p>
+      )}
+    </div>
   );
 }
 

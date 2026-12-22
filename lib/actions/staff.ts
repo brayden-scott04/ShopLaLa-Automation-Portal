@@ -2,6 +2,7 @@
 
 import bcrypt from "bcryptjs";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
 import { type Role, type StoredAccess, canManageUsers, fromStoredAccess } from "@/lib/roles";
 import { getMyPermissions, sanitizeStoredAccess } from "@/lib/permissions";
@@ -326,23 +327,156 @@ export async function changeOwnPassword(
   return { data: dbError ? null : { ok: true }, error: dbError?.message ?? null };
 }
 
-export async function deleteStaffMember(id: string) {
-  const { client, session, error } = await requireAdmin();
+/** A calendar event the account being deleted created, for the delete dialog's transfer list. */
+export interface DeletionEvent {
+  id: string;
+  title: string;
+  eventDate: string;
+  repeats: boolean;
+  calendarName: string;
+  /** Everyone who can open that calendar (owner + members), to warn about an unseeable transfer. */
+  calendarViewers: string[];
+}
+
+export interface DeletionPreview {
+  username: string;
+  createdEvents: DeletionEvent[];
+  /** Calendar events they're only assigned to; they're just taken off those. */
+  assignedEventCount: number;
+}
+
+/** Admin-only: what deleting this account would touch in the calendar. */
+export async function getDeletionPreview(id: string) {
+  const { session, error } = await requireAdmin();
   if (error) return { data: null, error };
 
-  const { data: target } = await client!
-    .from("staff")
-    .select("username")
-    .eq("id", id)
-    .single();
-
-  if (target?.username === session!.username) {
+  const service = createServiceClient();
+  const { data: target } = await service.from("staff").select("username").eq("id", id).maybeSingle();
+  if (!target) return { data: null, error: "Not found" };
+  if (target.username === session!.username) {
     return { data: null, error: await tr("errors.deleteSelf") };
   }
 
-  const { error: dbError } = await client!.from("staff").delete().eq("id", id);
+  const [eventsRes, assignedRes] = await Promise.all([
+    service
+      .from("calendar_tasks")
+      .select("id, title, event_date, repeat_freq, calendar_id, calendars(name, owner_username)")
+      .eq("created_by", target.username)
+      .order("event_date", { ascending: true }),
+    service
+      .from("calendar_task_assignees")
+      .select("task_id, calendar_tasks!inner(created_by)")
+      .eq("username", target.username)
+      .neq("calendar_tasks.created_by", target.username),
+  ]);
+  if (eventsRes.error) return { data: null, error: eventsRes.error.message };
+  if (assignedRes.error) return { data: null, error: assignedRes.error.message };
 
-  return { data: { ok: true }, error: dbError?.message ?? null };
+  type EventRow = {
+    id: string;
+    title: string;
+    event_date: string;
+    repeat_freq: string | null;
+    calendar_id: string;
+    calendars: { name: string; owner_username: string } | { name: string; owner_username: string }[] | null;
+  };
+  const rows = (eventsRes.data ?? []) as EventRow[];
+
+  const calendarIds = [...new Set(rows.map((r) => r.calendar_id))];
+  const membersByCalendar = new Map<string, string[]>();
+  if (calendarIds.length) {
+    const { data: members, error: membersError } = await service
+      .from("calendar_members")
+      .select("calendar_id, username")
+      .in("calendar_id", calendarIds);
+    if (membersError) return { data: null, error: membersError.message };
+    for (const m of members ?? []) {
+      membersByCalendar.set(m.calendar_id, [...(membersByCalendar.get(m.calendar_id) ?? []), m.username]);
+    }
+  }
+
+  const createdEvents: DeletionEvent[] = rows.map((r) => {
+    const cal = Array.isArray(r.calendars) ? r.calendars[0] : r.calendars;
+    return {
+      id: r.id,
+      title: r.title,
+      eventDate: r.event_date,
+      repeats: Boolean(r.repeat_freq),
+      calendarName: cal?.name ?? "",
+      calendarViewers: [...(cal ? [cal.owner_username] : []), ...(membersByCalendar.get(r.calendar_id) ?? [])],
+    };
+  });
+
+  const preview: DeletionPreview = {
+    username: target.username,
+    createdEvents,
+    assignedEventCount: new Set((assignedRes.data ?? []).map((a) => a.task_id)).size,
+  };
+  return { data: preview, error: null };
+}
+
+/**
+ * Admin-only. `eventTransfers` maps every calendar event the person created to the username that
+ * becomes its creator, or null to delete it. Their assignee rows (and everything else keyed on
+ * them) go with the account through ON DELETE CASCADE.
+ */
+export async function deleteStaffMember(id: string, eventTransfers: Record<string, string | null> = {}) {
+  const { session, error } = await requireAdmin();
+  if (error) return { data: null, error };
+
+  const service = createServiceClient();
+  const { data: target } = await service.from("staff").select("username").eq("id", id).maybeSingle();
+  if (!target) return { data: null, error: "Not found" };
+
+  if (target.username === session!.username) {
+    return { data: null, error: await tr("errors.deleteSelf") };
+  }
+
+  // Every event they created must have a decision. One created since the dialog opened would
+  // otherwise disappear silently (or block the delete before the cascade migration).
+  const { data: created, error: createdError } = await service
+    .from("calendar_tasks")
+    .select("id")
+    .eq("created_by", target.username);
+  if (createdError) return { data: null, error: createdError.message };
+  if ((created ?? []).some((e) => !(e.id in eventTransfers))) {
+    return { data: null, error: await tr("errors.deleteEventsChanged") };
+  }
+
+  const byNewOwner = new Map<string, string[]>();
+  const toDelete: string[] = [];
+  for (const { id: eventId } of created ?? []) {
+    const owner = eventTransfers[eventId];
+    if (owner) byNewOwner.set(owner, [...(byNewOwner.get(owner) ?? []), eventId]);
+    else toDelete.push(eventId);
+  }
+
+  if (byNewOwner.size) {
+    const owners = [...byNewOwner.keys()];
+    const { data: found, error: ownersError } = await service.from("staff").select("username").in("username", owners);
+    if (ownersError) return { data: null, error: ownersError.message };
+    const valid = new Set((found ?? []).map((s) => s.username));
+    if (owners.some((u) => u === target.username || !valid.has(u))) {
+      return { data: null, error: await tr("errors.deleteTransferInvalid") };
+    }
+  }
+
+  for (const [owner, ids] of byNewOwner) {
+    const { error: moveError } = await service
+      .from("calendar_tasks")
+      .update({ created_by: owner })
+      .in("id", ids)
+      .eq("created_by", target.username);
+    if (moveError) return { data: null, error: moveError.message };
+  }
+  if (toDelete.length) {
+    const { error: removeError } = await service.from("calendar_tasks").delete().in("id", toDelete);
+    if (removeError) return { data: null, error: removeError.message };
+  }
+
+  const { error: dbError } = await service.from("staff").delete().eq("id", id);
+
+  return { data: dbError ? null : { ok: true }, error: dbError?.message ?? null };
 }
 
 /**

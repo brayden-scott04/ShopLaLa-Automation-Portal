@@ -114,6 +114,14 @@ How it's enforced:
 
 Go to `/admin/users` → click **Create User** → enter a username and password. The account is created immediately as a `"user"` role — no email or confirmation step, and no way to make it an admin from the UI. Every staff member (any role) can see the full account list, read-only, at `/team`.
 
+**Deleting:** the delete dialog on `/admin/users` (`getDeletionPreview`) lists every calendar event the
+person created; the admin picks a new creator (any staff member, or "Delete event") for each, with a
+"Transfer all to" shortcut, and a warning when the new creator can't see that calendar.
+`deleteStaffMember(id, eventTransfers)` refuses if an event has no decision, applies them, then deletes
+the account; their assignee rows go with it by cascade. `sql/staff_delete_cascade_migration.sql` makes
+`calendar_tasks.created_by` `ON DELETE CASCADE` (it was NO ACTION, which blocked deletes) and sets
+`profit_goals.created_by` / `ppc_acos_topup_settings.updated_by` (uuid FKs to `staff(id)`) to `SET NULL`.
+
 **Renaming:** admins can change a user's or moderator's username from the pencil icon on
 `/admin/users` (`renameStaffMember`). Admin usernames are DB-only. Every table that links to
 `staff.username` by foreign key follows the rename via `ON UPDATE CASCADE`. The tasks tables always
