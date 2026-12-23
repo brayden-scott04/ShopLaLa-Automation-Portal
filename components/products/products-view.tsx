@@ -1,5 +1,6 @@
 "use client";
 
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
 import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -36,7 +37,6 @@ import { SyncNotice } from "@/components/import-export/sync-notice";
 import {
   addProductPrice,
   deleteProductPrice,
-  importProductPrices,
   listProductPrices,
   parsePriceExcel,
   setProductDetails,
@@ -843,20 +843,12 @@ function ImportPricesSheet({
     });
   }
 
+  const [submitOpen, setSubmitOpen] = useState(false);
+
+  // File imports go through the Central Library (approval + backup); the server re-reads the file.
   function handleApply() {
     if (!preview || !file) return;
-    const formData = new FormData();
-    formData.set("file", file);
-    startTransition(async () => {
-      // The server re-reads the file rather than trusting the preview's rows.
-      const { error } = await importProductPrices(formData);
-      if (error) {
-        setError(error);
-        return;
-      }
-      handleOpenChange(false);
-      onApplied();
-    });
+    setSubmitOpen(true);
   }
 
   return (
@@ -989,13 +981,26 @@ function ImportPricesSheet({
             </button>
           )}
           <button onClick={handleApply} disabled={!preview || isPending} className={primaryBtn}>
-            {isPending && preview
-              ? "Importing…"
-              : preview?.sync.deletes.length
-                ? `Import ${preview.rows.length} rows, delete ${preview.sync.deletes.length}`
-                : `Import ${preview?.rows.length ?? ""} rows`}
+            {preview?.sync.deletes.length
+              ? `Submit ${preview.rows.length} rows, delete ${preview.sync.deletes.length}…`
+              : `Submit ${preview?.rows.length ?? ""} rows for approval…`}
           </button>
         </SheetFooter>
+        <SubmitForApprovalDialog
+          open={submitOpen}
+          onOpenChange={setSubmitOpen}
+          target="products"
+          file={file}
+          summary={
+            preview
+              ? `${preview.added} new, ${preview.updated} updated, ${preview.sync.deletes.length} deleted, ${preview.unchanged} unchanged`
+              : undefined
+          }
+          onDone={(status) => {
+            handleOpenChange(false);
+            if (status === "approved") onApplied();
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

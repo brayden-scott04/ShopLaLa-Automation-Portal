@@ -10,6 +10,7 @@ export const FIXED_LANDING_PAGES = [
   { href: "/dashboard", labelKey: "nav.dashboard" },
   { href: "/team", labelKey: "nav.team" },
   { href: "/org-chart", labelKey: "nav.orgChart" },
+  { href: "/library", labelKey: "nav.library" },
 ] as const;
 
 const FIXED_HREFS = new Set<string>(FIXED_LANDING_PAGES.map((p) => p.href));

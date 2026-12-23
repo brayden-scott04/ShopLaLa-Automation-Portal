@@ -12,7 +12,8 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/amazon/marketplaces";
-import { applyPlanSync, previewPlanSync, type PlanSyncPreview } from "@/lib/actions/price-plan-sync";
+import { previewPlanSync, type PlanSyncPreview } from "@/lib/actions/price-plan-sync";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
 
 const TYPE_LABEL = { your_price: "Your Price", sale_price: "Sale Price" } as const;
 
@@ -62,28 +63,13 @@ export function PlanSyncSheet({
     });
   }
 
+  const [submitOpen, setSubmitOpen] = useState(false);
+
+  // File imports go through the Central Library (approval + backup); what was applied, and any
+  // skipped SKUs, show on the request there.
   function apply() {
     if (!file) return;
-    const fd = new FormData();
-    fd.set("file", file);
-    start(async () => {
-      const res = await applyPlanSync(fd);
-      if (res.error || !res.data) {
-        setError(res.error ?? "Import failed");
-        return;
-      }
-      const { updated, created, skipped } = res.data;
-      const message = `Updated ${updated} plan${updated === 1 ? "" : "s"}, created ${created}.`;
-      if (skipped.length) {
-        // Keep the sheet open so the skipped SKUs can be read; the page still reloads.
-        setPreview(null);
-        setSkipped(skipped);
-        onApplied(`${message} ${skipped.length} skipped.`);
-        return;
-      }
-      handleOpenChange(false);
-      onApplied(message);
-    });
+    setSubmitOpen(true);
   }
 
   const changes = (preview?.updates.length ?? 0) + (preview?.creates.length ?? 0);
@@ -255,10 +241,21 @@ export function PlanSyncSheet({
           )}
           {!skipped && (
             <Button onClick={apply} disabled={!preview || changes === 0 || pending}>
-              {pending && preview ? "Applying…" : preview && changes === 0 ? "Nothing to change" : `Apply ${changes} change${changes === 1 ? "" : "s"}`}
+              {preview && changes === 0 ? "Nothing to change" : `Submit ${changes} change${changes === 1 ? "" : "s"} for approval…`}
             </Button>
           )}
         </SheetFooter>
+        <SubmitForApprovalDialog
+          open={submitOpen}
+          onOpenChange={setSubmitOpen}
+          target="price-change-plans"
+          file={file}
+          summary={preview ? `${preview.updates.length} plan(s) updated, ${preview.creates.length} new plan(s), ${preview.errors.length} skipped` : undefined}
+          onDone={(status) => {
+            handleOpenChange(false);
+            onApplied(status === "approved" ? "Plan changes applied through the Central Library." : "Plan changes submitted to the Central Library for approval.");
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

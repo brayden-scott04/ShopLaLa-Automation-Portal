@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
@@ -815,6 +817,8 @@ async function planMasterListSync(workbook: XLSX.WorkBook): Promise<{ data: Plan
  * preview.
  */
 export async function applyMasterListSync(formData: FormData) {
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
   const { error } = await requirePageEdit();
   if (error) return { data: null, error };
 

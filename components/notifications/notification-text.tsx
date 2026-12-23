@@ -143,6 +143,21 @@ export function useNotificationText(): (n: PortalNotification) => NotificationTe
       case "broadcast":
         // The message itself is rendered by the panel (multi-line, expandable), not as a detail line.
         return { headline: t("notifications.broadcastFrom", { actor }), details: [] };
+      case "library_request":
+      case "library_approved":
+      case "library_denied":
+      case "library_failed": {
+        // A data page is stored as "target:<key>" and named in the reader's language.
+        const name = title.startsWith("target:") ? t.dynamic(`library.targets.${title.slice(7)}.name`, title.slice(7)) : title;
+        const key = ({
+          library_request: "notifications.libraryRequest",
+          library_approved: "notifications.libraryApproved",
+          library_denied: "notifications.libraryDenied",
+          library_failed: "notifications.libraryFailed",
+        } as const)[n.kind];
+        const details = n.kind === "library_denied" && d.body ? [t("notifications.libraryReason", { reason: d.body })] : [];
+        return { headline: withBoldTitle(t(key, vars), name), details };
+      }
       default:
         return { headline: title, details: [] };
     }

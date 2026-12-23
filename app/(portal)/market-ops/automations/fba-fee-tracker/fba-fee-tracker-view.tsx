@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import {
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  RefreshCw,
   Search,
   Upload,
 } from "lucide-react";
@@ -37,8 +38,10 @@ import { cn } from "@/lib/utils";
 import {
   bulkUpdateTrueDims,
   getFbaFeeOverview,
+  getFbaFeeSyncResult,
   getSkuFeeHistory,
   resetTrueDimsToAmazon,
+  startFbaFeeSync,
   updateAlertStatus,
   updateTrueDims,
   type BulkDimsResult,
@@ -50,6 +53,7 @@ import {
   type TrueDims,
 } from "@/lib/actions/fba-fee-tracker";
 import { useCanEdit } from "@/components/item-access";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
 import { DownloadTemplateButton, TemplateHint } from "@/components/download-template-button";
 import { ExportButton } from "@/components/import-export/export-button";
 import {
@@ -123,6 +127,128 @@ function relativeTime(iso: string | null | undefined): string {
   const hrs = Math.round(mins / 60);
   if (hrs < 48) return `${hrs}h ago`;
   return `${Math.round(hrs / 24)}d ago`;
+}
+
+// ── Sync now ───────────────────────────────────────────────────────────────
+
+/** Survives a page refresh, so a reload mid-run keeps waiting instead of offering a second run. */
+const SYNC_STARTED_KEY = "fba-fee-sync-started";
+const SYNC_POLL_MS = 15_000;
+const syncListeners = new Set<() => void>();
+let memorySyncStarted: string | null = null;
+
+function readSyncStarted(): string | null {
+  try {
+    return localStorage.getItem(SYNC_STARTED_KEY);
+  } catch {
+    return memorySyncStarted;
+  }
+}
+
+function writeSyncStarted(value: string | null) {
+  memorySyncStarted = value;
+  try {
+    if (value) localStorage.setItem(SYNC_STARTED_KEY, value);
+    else localStorage.removeItem(SYNC_STARTED_KEY);
+  } catch {
+    // Blocked storage: it just won't survive a refresh.
+  }
+  syncListeners.forEach((l) => l());
+}
+
+function subscribeSyncStarted(listener: () => void) {
+  syncListeners.add(listener);
+  return () => syncListeners.delete(listener);
+}
+
+function SyncNowBar({ onDone }: { onDone: () => void }) {
+  const startedAt = useSyncExternalStore(subscribeSyncStarted, readSyncStarted, () => null);
+  const [starting, setStarting] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [message, setMessage] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
+
+  useEffect(() => {
+    if (!startedAt) return;
+    let cancelled = false;
+    async function check() {
+      const { data, error } = await getFbaFeeSyncResult(startedAt!);
+      if (cancelled) return;
+      setNow(Date.now());
+      if (error || !data || data.state === "pending") return;
+      writeSyncStarted(null);
+      if (data.state === "lost") {
+        setMessage({
+          tone: "bad",
+          text: "No result after 25 minutes. The sync may have failed to start: check the n8n workflow's executions.",
+        });
+        return;
+      }
+      const run = data.run;
+      setMessage(
+        run.status === "ok"
+          ? {
+              tone: "ok",
+              text: `Sync finished: ${run.skus_seen.toLocaleString()} SKUs, ${run.alerts_created} new alert${
+                run.alerts_created === 1 ? "" : "s"
+              }.`,
+            }
+          : { tone: "bad", text: `Sync failed. ${run.error ?? ""}` }
+      );
+      onDoneRef.current();
+    }
+    void check();
+    const id = setInterval(check, SYNC_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [startedAt]);
+
+  async function start() {
+    setStarting(true);
+    setMessage(null);
+    const { data, error } = await startFbaFeeSync();
+    setStarting(false);
+    if (error || !data) {
+      setMessage({ tone: "bad", text: error ?? "Could not start the sync" });
+      return;
+    }
+    setNow(Date.now());
+    writeSyncStarted(data.startedAt);
+  }
+
+  const running = startedAt !== null;
+  const elapsedMin = running ? Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 60000)) : 0;
+
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      {running ? (
+        <span className="text-sm text-muted-foreground">
+          Syncing with Amazon{elapsedMin > 0 ? ` (${elapsedMin}m)` : ""}. Usually a few minutes, up to
+          about 20. You can leave this page.
+        </span>
+      ) : (
+        message && (
+          <span
+            className={cn(
+              "text-sm",
+              message.tone === "ok" ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"
+            )}
+          >
+            {message.text}
+          </span>
+        )
+      )}
+      <Button size="sm" variant="outline" onClick={start} disabled={running || starting}>
+        <RefreshCw className={cn((running || starting) && "animate-spin")} />
+        {running ? "Syncing…" : "Sync now"}
+      </Button>
+    </div>
+  );
 }
 
 function buildRows(o: FbaFeeOverview): Row[] {
@@ -406,6 +532,8 @@ export default function FbaFeeTrackerView() {
           {error}
         </div>
       )}
+
+      {canEdit && <SyncNowBar onDone={reload} />}
 
       {isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -1200,9 +1328,11 @@ function UploadDimsDialog({
   const [result, setResult] = useState<BulkDimsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [submitFile, setSubmitFile] = useState<File | null>(null);
+  const [submitted, setSubmitted] = useState<string | null>(null);
 
-  /** First a preview (dryRun), then the same file again to apply it. */
-  function upload(apply: boolean) {
+  /** The preview (dryRun). Applying goes through the Central Library: approval, logged and backed up. */
+  function upload() {
     const file = fileRef.current?.files?.[0];
     if (!file) {
       setError("Choose a file first");
@@ -1210,18 +1340,16 @@ function UploadDimsDialog({
     }
     const fd = new FormData();
     fd.append("file", file);
-    if (!apply) fd.append("dryRun", "1");
+    fd.append("dryRun", "1");
     setError(null);
+    setSubmitted(null);
     startTransition(async () => {
       const { data, error } = await bulkUpdateTrueDims(fd);
       if (error) setError(error);
-      else {
-        setResult(data);
-        if (data && !data.dryRun && data.updated > 0) onUploaded();
-      }
+      else setResult(data);
     });
   }
-  const previewing = result?.dryRun === true;
+  const previewing = result?.dryRun === true && !submitted;
 
   return (
     <Dialog
@@ -1231,6 +1359,7 @@ function UploadDimsDialog({
         if (!o) {
           setResult(null);
           setError(null);
+          setSubmitted(null);
         }
       }}
     >
@@ -1259,7 +1388,8 @@ function UploadDimsDialog({
           />
           {!result && <TemplateHint kind="fba-true-dims" />}
           {error && <p className="text-sm text-destructive">{error}</p>}
-          {result && (
+          {submitted && <p className="text-sm text-emerald-700 dark:text-emerald-400">{submitted}</p>}
+          {result && !submitted && (
             <div className="space-y-2 text-sm">
               <p>
                 {previewing ? "Will update " : "Updated "}
@@ -1283,16 +1413,40 @@ function UploadDimsDialog({
         <DialogFooter>
           <DialogClose className="rounded-md px-3 py-1.5 text-sm font-medium hover:bg-accent">Close</DialogClose>
           {previewing ? (
-            <Button size="sm" onClick={() => upload(true)} disabled={pending || result.updated === 0}>
-              {pending ? "Saving…" : result.updated === 0 ? "Nothing to change" : `Apply ${result.updated} change(s)`}
+            <Button
+              size="sm"
+              onClick={() => setSubmitFile(fileRef.current?.files?.[0] ?? null)}
+              disabled={pending || (result?.updated ?? 0) === 0}
+            >
+              {(result?.updated ?? 0) === 0 ? "Nothing to change" : "Submit for approval"}
             </Button>
           ) : (
-            <Button size="sm" onClick={() => upload(false)} disabled={pending}>
+            <Button size="sm" onClick={upload} disabled={pending}>
               {pending ? "Reading…" : result ? "Preview another file" : "Preview"}
             </Button>
           )}
         </DialogFooter>
       </DialogContent>
+      <SubmitForApprovalDialog
+        open={submitFile !== null}
+        onOpenChange={(o) => !o && setSubmitFile(null)}
+        target="fba-true-dims"
+        file={submitFile}
+        summary={
+          result
+            ? `${result.updated} SKU(s) updated${result.added > 0 ? ` (${result.added} new)` : ""}, ${result.unchanged} unchanged, ${result.skipped.length} skipped`
+            : undefined
+        }
+        onDone={(status) => {
+          setSubmitFile(null);
+          setSubmitted(
+            status === "approved"
+              ? "True dimensions updated through the Central Library."
+              : "Submitted to the Central Library for approval. The dimensions change once a leader or admin approves it.",
+          );
+          if (status === "approved") onUploaded();
+        }}
+      />
     </Dialog>
   );
 }

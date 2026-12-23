@@ -1,6 +1,7 @@
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { cookies } from "next/headers";
 import { type Role, toRole } from "@/lib/roles";
+import { getLibraryContext } from "@/lib/library/context";
 
 const COOKIE_NAME = "portal_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -42,6 +43,9 @@ export async function verifySessionToken(
 }
 
 export async function getSession(): Promise<SessionPayload | null> {
+  // Central Library apply/preview runs a page's own actions on someone's behalf (lib/library/context.ts).
+  const library = getLibraryContext();
+  if (library) return { username: library.username, role: "admin" };
   const cookieStore = await cookies();
   const token = cookieStore.get(COOKIE_NAME)?.value;
   if (!token) return null;

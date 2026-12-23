@@ -421,13 +421,9 @@ export function PriceListView({
           <ImportPriceListSheet
             open={importOpen}
             onOpenChange={setImportOpen}
-            onImported={({ written, deleted, skipped }) => {
-              setNotice(
-                `Imported ${written} SKU${written === 1 ? "" : "s"}` +
-                  (deleted ? `, deleted ${deleted} range${deleted === 1 ? "" : "s"}` : "") +
-                  (skipped ? `, ${skipped} row${skipped === 1 ? "" : "s"} skipped` : "")
-              );
-              load();
+            onImported={(status) => {
+              setNotice(status === "approved" ? "Import applied. A backup is kept in the Central Library." : "Import submitted to the Central Library for approval.");
+              if (status === "approved") load();
             }}
           />
         </>

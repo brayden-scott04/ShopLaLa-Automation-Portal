@@ -14,7 +14,9 @@ import {
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 import { SyncNotice } from "@/components/import-export/sync-notice";
-import { importSourcingRequests, previewSourcingImport } from "@/lib/actions/sourcing";
+import { previewSourcingImport } from "@/lib/actions/sourcing";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
+import type { RequestStatus } from "@/lib/library/constants";
 import {
   SOURCING_IMPORT_COLUMNS,
   SOURCING_TEMPLATE_FILENAME,
@@ -68,10 +70,12 @@ export function ImportRequestsSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onImported: (result: { added: number; updated: number; deleted: number; skipped: number }) => void;
+  /** After the file was submitted to the Central Library ("pending") or applied there ("approved"). */
+  onImported: (status: RequestStatus) => void;
 }) {
   const t = useT();
   const [dragging, setDragging] = useState(false);
+  const [submitOpen, setSubmitOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<SourcingImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,19 +106,10 @@ export function ImportRequestsSheet({
     });
   }
 
+  // File imports go through the Central Library (approval + backup); it re-reads the file itself.
   function apply() {
     if (!file || !preview) return;
-    const fd = new FormData();
-    fd.set("file", file);
-    start(async () => {
-      const res = await importSourcingRequests(fd);
-      if (res.error) {
-        setError(res.error);
-        return;
-      }
-      handleOpenChange(false);
-      onImported(res.data!);
-    });
+    setSubmitOpen(true);
   }
 
   const toAdd = preview?.rows.length ?? 0;
@@ -279,15 +274,20 @@ export function ImportRequestsSheet({
             </Button>
           )}
           <Button onClick={apply} disabled={!preview || changes === 0 || pending}>
-            {pending && preview
-              ? t("sourcing.import.importing")
-              : preview && changes === 0
-                ? t("sourcing.import.nothingToAdd")
-                : toUpdate + toDelete > 0
-                  ? t("sourcing.import.applyChanges", { count: changes })
-                  : t("sourcing.import.importCount", { count: toAdd })}
+            {preview && changes === 0 ? t("sourcing.import.nothingToAdd") : t("library.submit.title")}
           </Button>
         </SheetFooter>
+        <SubmitForApprovalDialog
+          open={submitOpen}
+          onOpenChange={setSubmitOpen}
+          target="sourcing-products"
+          file={file}
+          summary={preview ? t("library.changeSummary", { added: toAdd, updated: toUpdate, deleted: toDelete }) : undefined}
+          onDone={(status) => {
+            handleOpenChange(false);
+            onImported(status);
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

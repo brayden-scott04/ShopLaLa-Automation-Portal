@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import { getSession } from "@/lib/session";
 import { requireItemEdit } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
@@ -289,6 +291,8 @@ export interface BulkNotesResult {
   unknownSkus: string[];
   /** Rows skipped for a bad value, as "SKU: reason". */
   invalid: string[];
+  /** Preview only: each SKU that would change, field by field (Central Library diff). */
+  changes?: { sku: string; fields: { field: string; before: number | null; after: number | null }[] }[];
 }
 
 type NoteColumn = "videos" | "related_videos" | "expected_images";
@@ -463,7 +467,22 @@ export async function bulkImportListingNotes(
     unknownSkus,
     invalid,
   };
-  if (formData.get("dryRun") === "1") return { data: { ...summary, dryRun: true }, error: null };
+  if (formData.get("dryRun") === "1") {
+    const changes = rows.map((r) => {
+      const prior = storedBySku.get(r.sku as string);
+      return {
+        sku: r.sku as string,
+        fields: cols.map(({ col }) => ({
+          field: NOTE_COLUMN_LABELS[col],
+          before: (prior?.[col] ?? null) as number | null,
+          after: (r[col] ?? null) as number | null,
+        })),
+      };
+    });
+    return { data: { ...summary, dryRun: true, changes }, error: null };
+  }
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
 
   const service = createServiceClient();
   for (let i = 0; i < rows.length; i += 500) {

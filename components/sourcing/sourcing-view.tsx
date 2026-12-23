@@ -254,13 +254,9 @@ export function SourcingView({ initialView, initialId }: { initialView: View; in
       <ImportRequestsSheet
         open={importing}
         onOpenChange={setImporting}
-        onImported={({ added, updated, deleted, skipped }) => {
-          setStatus(
-            (updated || deleted
-              ? t("sourcing.list.syncedFromImport", { added, updated, deleted })
-              : t("sourcing.list.addedFromImport", { count: added })) +
-              (skipped ? t("sourcing.list.skippedFromImport", { count: skipped }) : "")
-          );
+        onImported={(status) => {
+          setStatus(status === "approved" ? t("library.upload.applied") : t("library.upload.submitted"));
+          if (status !== "approved") return;
           if (view !== "active") navigate("active", null);
           refresh();
         }}

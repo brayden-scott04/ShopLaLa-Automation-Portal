@@ -32,6 +32,7 @@ import {
   Users,
   Users2,
   Network,
+  Library,
 } from "lucide-react";
 import {
   NAV_GROUPS,
@@ -45,6 +46,7 @@ import { UserMenu } from "@/components/user-menu";
 import { Separator } from "@/components/ui/separator";
 import { useT } from "@/lib/i18n/client";
 import { useUnreadCount } from "@/components/notifications/use-notifications";
+import { useLibraryPendingCount } from "@/components/library/use-pending-count";
 import { useLocalizedNav, useSubgroupLabel } from "@/lib/i18n/nav";
 import {
   type Role,
@@ -554,6 +556,7 @@ export function SidebarContent({
   const [folded, setFolded] = useFoldState(pathname);
   const [pins, togglePin, movePin] = usePins(username);
   const unread = useUnreadCount();
+  const libraryPending = useLibraryPendingCount(role);
 
   const allowedGroups = navGroups.map((group) => ({
     ...group,
@@ -677,6 +680,32 @@ export function SidebarContent({
         >
           <Network className="size-4 shrink-0" />
           {!collapsed && t("nav.orgChart")}
+        </Link>
+
+        <Link
+          href="/library"
+          title={collapsed ? t("nav.library") : undefined}
+          className={cn(
+            "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium text-foreground hover:bg-accent",
+            collapsed && "justify-center px-2",
+            pathname === "/library" && "bg-accent text-primary"
+          )}
+        >
+          <span className="relative shrink-0">
+            <Library className="size-4" />
+            {collapsed && libraryPending > 0 && (
+              <span className="absolute -top-1 -right-1 size-2 rounded-full bg-amber-500" aria-hidden />
+            )}
+          </span>
+          {!collapsed && <span className="flex-1">{t("nav.library")}</span>}
+          {!collapsed && libraryPending > 0 && (
+            <span
+              className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-white"
+              title={t("library.pendingBadge", { count: libraryPending })}
+            >
+              {libraryPending > 99 ? "99+" : libraryPending}
+            </span>
+          )}
         </Link>
 
         <PinnedSection

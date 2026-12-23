@@ -1,7 +1,7 @@
 {
   "app/(portal)/admin/users/page.tsx": {
-    "mtime": 1797947974.5338259,
-    "ast_hash": "160eb389bea9583f1fda56523ef089d3",
+    "mtime": 1797949584.2762654,
+    "ast_hash": "b39a348893db64c0143dd85080233137",
     "semantic_hash": ""
   },
   "app/(portal)/dashboard/page.tsx": {
@@ -155,8 +155,8 @@
     "semantic_hash": ""
   },
   "eslint.config.mjs": {
-    "mtime": 1797947498.8567286,
-    "ast_hash": "4ffd636b27dda0555ecd592daf2a9fe1",
+    "mtime": 1797949588.1069405,
+    "ast_hash": "043ab47283edd9c35ce5f4a2fc2c34cd",
     "semantic_hash": ""
   },
   "lib/actions/bulk-campaign.ts": {
@@ -255,8 +255,8 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1797948005.5294435,
-    "ast_hash": "f485967533b04efc6c77f5852bd11518",
+    "mtime": 1797949645.0044422,
+    "ast_hash": "71571cad4a2afce91ae9d90eda99f741",
     "semantic_hash": ""
   },
   "README.md": {
@@ -1100,13 +1100,13 @@
     "semantic_hash": ""
   },
   "lib/i18n/messages/en.ts": {
-    "mtime": 1797947948.4905531,
-    "ast_hash": "530a9001a5bc864bef78fe1d501fd321",
+    "mtime": 1797949530.3569715,
+    "ast_hash": "bf942addf3a34d49f66b1e28d3519235",
     "semantic_hash": ""
   },
   "lib/i18n/messages/zh.ts": {
-    "mtime": 1797947948.4915528,
-    "ast_hash": "a05fe845333a36d90e3fdd3085006204",
+    "mtime": 1797949530.357974,
+    "ast_hash": "0c4f8da4650ef50cc14c105ca247efda",
     "semantic_hash": ""
   },
   "lib/i18n/nav.tsx": {
@@ -1782,6 +1782,26 @@
   "lib/xlsx/exports.ts": {
     "mtime": 1797947498.8730133,
     "ast_hash": "5d4a8467f94a0124d1a53695592ba2d1",
+    "semantic_hash": ""
+  },
+  "app/api/admin/users/export/route.ts": {
+    "mtime": 1797949537.350394,
+    "ast_hash": "99b882daf79440f13877ff970613b454",
+    "semantic_hash": ""
+  },
+  "components/admin/staff-access-import-dialog.tsx": {
+    "mtime": 1797949572.1958618,
+    "ast_hash": "049f1a64775f0cdd0863176ccbb4e2fb",
+    "semantic_hash": ""
+  },
+  "lib/actions/staff-access-import.ts": {
+    "mtime": 1797949496.250661,
+    "ast_hash": "c7d274fbbf860ecb2dce2f2829bfae49",
+    "semantic_hash": ""
+  },
+  "lib/xlsx/staff-access.ts": {
+    "mtime": 1797949447.8505614,
+    "ast_hash": "81b60d81d692b00d9b3e495e381bd270",
     "semantic_hash": ""
   }
 }

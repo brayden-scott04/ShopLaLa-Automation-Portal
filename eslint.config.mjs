@@ -39,6 +39,8 @@ const I18N_ENFORCED = [
   "app/(portal)/supply-chain/launch-checklist/**",
   "components/launch-checklist/**",
   "components/import-export/**",
+  "app/(portal)/library/**",
+  "components/library/**",
 ];
 
 const LATIN = "/[A-Za-z]/";

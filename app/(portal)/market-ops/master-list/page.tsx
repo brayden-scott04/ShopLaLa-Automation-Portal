@@ -52,11 +52,9 @@ import { masterList } from "@/lib/nav";
 import {
   listSkus,
   addSkus,
-  replaceSkus,
   deleteSku,
   reorderSkus,
   parseSkuExcel,
-  applyMasterListSync,
   fetchAmazonMissingSkus,
   addSkusGrouped,
   setSkuRegions,
@@ -67,6 +65,7 @@ import {
   type ExistingAmazonSku,
 } from "@/lib/actions/sku-list";
 import { useCanEdit } from "@/components/item-access";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
 import { fetchSkuDetail } from "@/lib/actions/pricing-update";
 import { getPriceForSku } from "@/lib/actions/product-prices";
 import { formatRmb } from "@/lib/product-prices";
@@ -639,42 +638,28 @@ function ImportSkusSheet({
     });
   }
 
+  // Applying goes through the Central Library (approval, or Apply now for leaders/admins), so
+  // every change is logged and the list is backed up first. A plain file carries the SKUs ticked
+  // here, so the approval applies exactly this selection without re-running AI detection.
+  const [submit, setSubmit] = useState<{ options?: Record<string, unknown>; summary: string } | null>(null);
+
   function handleApplyExport() {
-    if (!file) return;
-    const formData = new FormData();
-    formData.set("file", file);
-    startTransition(async () => {
-      const { error } = await applyMasterListSync(formData);
-      if (error) {
-        setError(error);
-        return;
-      }
-      handleOpenChange(false);
-      onApplied();
+    if (!file || !exportPreview) return;
+    setSubmit({
+      summary: `${exportPreview.added.length} new, ${exportPreview.regionChanges} region change(s), ${exportPreview.sync.deletes.length} deleted`,
     });
   }
 
   function handleApply() {
-    if (selected.size === 0 || !extractedSkus) return;
+    if (selected.size === 0 || !extractedSkus || !file) return;
     // Follow the file's order regardless of the order rows were toggled.
     const applied = extractedSkus.filter((s) => selected.has(s));
-
-    if (mode === "overwrite") {
-      const ok = window.confirm(
-        `Overwrite the entire master list with these ${applied.length} SKUs? SKUs not in this import will be removed.`
-      );
-      if (!ok) return;
-    }
-
-    startTransition(async () => {
-      const { error } =
-        mode === "overwrite" ? await replaceSkus(applied) : await addSkus(applied);
-      if (error) {
-        setError(error);
-        return;
-      }
-      handleOpenChange(false);
-      onApplied();
+    setSubmit({
+      options: { mode, skus: applied },
+      summary:
+        mode === "overwrite"
+          ? `Replace the whole master list with ${applied.length} SKU(s). SKUs not in this import will be removed.`
+          : `Add ${applied.length} SKU(s) to the master list.`,
     });
   }
 
@@ -869,7 +854,7 @@ function ImportSkusSheet({
           )}
           {exportPreview ? (
             <button onClick={handleApplyExport} disabled={isPending} className={primaryBtn}>
-              {isPending ? "Applying…" : "Apply changes"}
+              Submit for approval
             </button>
           ) : (
           <button
@@ -877,15 +862,26 @@ function ImportSkusSheet({
             disabled={!extractedSkus || selected.size === 0 || isPending}
             className={primaryBtn}
           >
-            {isPending
-              ? "Applying…"
-              : mode === "overwrite"
-                ? `Overwrite with ${selected.size || ""} SKU${selected.size === 1 ? "" : "s"}`
-                : `Add ${selected.size || ""} SKU${selected.size === 1 ? "" : "s"}`}
+            {mode === "overwrite"
+              ? `Submit: overwrite with ${selected.size || ""} SKU${selected.size === 1 ? "" : "s"}`
+              : `Submit: add ${selected.size || ""} SKU${selected.size === 1 ? "" : "s"}`}
           </button>
           )}
         </SheetFooter>
       </SheetContent>
+      <SubmitForApprovalDialog
+        open={submit !== null}
+        onOpenChange={(o) => !o && setSubmit(null)}
+        target="master-list"
+        file={file}
+        options={submit?.options}
+        summary={submit?.summary}
+        onDone={(status) => {
+          setSubmit(null);
+          handleOpenChange(false);
+          if (status === "approved") onApplied();
+        }}
+      />
     </Sheet>
   );
 }

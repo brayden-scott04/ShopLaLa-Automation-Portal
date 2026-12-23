@@ -20,7 +20,9 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { SyncNotice } from "@/components/import-export/sync-notice";
-import { addPriceListSku, importPriceList, previewPriceListImport } from "@/lib/actions/price-list";
+import { addPriceListSku, previewPriceListImport } from "@/lib/actions/price-list";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
+import type { RequestStatus } from "@/lib/library/constants";
 import { FLEXIBILITY_HELP, FLEXIBILITY_OPTIONS, usd, type Flexibility } from "@/lib/price-list";
 import {
   CLEAR_WORD,
@@ -237,9 +239,11 @@ export function ImportPriceListSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onImported: (result: { written: number; deleted: number; skipped: number }) => void;
+  /** After the file was submitted to the Central Library ("pending") or applied there ("approved"). */
+  onImported: (status: RequestStatus) => void;
 }) {
   const [dragging, setDragging] = useState(false);
+  const [submitOpen, setSubmitOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<PriceListImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -270,19 +274,10 @@ export function ImportPriceListSheet({
     });
   }
 
+  // File imports go through the Central Library (approval + backup); it re-reads the file itself.
   function apply() {
     if (!file || !preview) return;
-    const fd = new FormData();
-    fd.set("file", file);
-    start(async () => {
-      const res = await importPriceList(fd);
-      if (res.error) {
-        setError(res.error);
-        return;
-      }
-      handleOpenChange(false);
-      onImported(res.data!);
-    });
+    setSubmitOpen(true);
   }
 
   const toDelete = preview?.sync.deletes.length ?? 0;
@@ -443,15 +438,24 @@ export function ImportPriceListSheet({
             </button>
           )}
           <button type="button" onClick={apply} disabled={!preview || changes === 0 || pending} className={primaryBtn}>
-            {pending && preview
-              ? "Importing…"
-              : preview && changes === 0
-                ? "Nothing to change"
-                : toDelete > 0
-                  ? `Import ${toWrite} SKU${toWrite === 1 ? "" : "s"}, delete ${toDelete}`
-                  : `Import ${toWrite} SKU${toWrite === 1 ? "" : "s"}`}
+            {preview && changes === 0
+              ? "Nothing to change"
+              : toDelete > 0
+                ? `Submit ${toWrite} SKU${toWrite === 1 ? "" : "s"}, delete ${toDelete}…`
+                : `Submit ${toWrite} SKU${toWrite === 1 ? "" : "s"} for approval…`}
           </button>
         </SheetFooter>
+        <SubmitForApprovalDialog
+          open={submitOpen}
+          onOpenChange={setSubmitOpen}
+          target="price-list"
+          file={file}
+          summary={preview ? `${preview.added} new, ${preview.updated} updated, ${toDelete} deleted, ${preview.errors.length} skipped` : undefined}
+          onDone={(status) => {
+            handleOpenChange(false);
+            onImported(status);
+          }}
+        />
       </SheetContent>
     </Sheet>
   );

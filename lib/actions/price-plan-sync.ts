@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/session";
 import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
@@ -193,6 +195,8 @@ export async function previewPlanSync(formData: FormData): Promise<Result<PlanSy
 export async function applyPlanSync(
   formData: FormData
 ): Promise<Result<{ updated: number; created: number; skipped: { sku: string; error: string }[] }>> {
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
   const denied = await requirePageEdit();
   if (denied) return { data: null, error: denied };
   const planned = await planSync(formData);

@@ -624,6 +624,11 @@ These back `/market-ops/automations/fba-fee-tracker`, which catches Amazon re-me
 - It runs from n8n (`n8n/fba-fee-sync.json`) at 04:30 SGT via `POST /sync-fba-fees`.
 - It sends Telegram messages only for new alerts, errors and timeouts.
 - That repo is deployed to the VPS by hand, not by git push; see its `.claude/CLAUDE.md`.
+- **Sync now** (page button, edit access): `startFbaFeeSync()` POSTs the same n8n workflow's "Portal: Sync now" webhook
+  (`N8N_FBA_FEE_SYNC_WEBHOOK_URL`, header `X-Portal-Secret` = `N8N_WEBHOOK_SECRET`). The webhook answers at once and runs the
+  usual chain with `trigger=manual`. The page polls `getFbaFeeSyncResult(startedAt)` every 15s for the first
+  `fba_fee_sync_runs` row after that time, and gives up after 25 min. The pending start time is kept in localStorage, so a
+  refresh keeps waiting rather than allowing a second run.
 
 The portal writes to these tables in only two ways, both in `lib/actions/fba-fee-tracker.ts`: true dimensions and alert status.
 
@@ -959,6 +964,48 @@ and a blank row above Total) already re-import, so they have no entry.
   skipped, so an untouched export changes nothing (FBA's source doesn't flip to Manual). FBA exports cm/kg at full
   precision so values convert back exactly.
 - Every import that changes data still re-reads the uploaded file on apply rather than trusting the preview.
+
+### Central Library (`library_requests`, `library_documents`, storage bucket `library`)
+
+Backs `/library` (sidebar fixed block, below Org chart, with an amber pending badge for approvers; not in
+`NAV_GROUPS`, everyone can view). DDL + private bucket: `sql/central_library_migration.sql`, run by hand.
+Both tables have RLS on with **no policies**; all access is the service client in `lib/actions/library.ts`.
+
+- **Departments** = `marketOps` | `supplyChain` | `visual` (`lib/library/constants.ts`). Yours come from
+  Teams on profiles: a team named the department or starting with it ("Market Ops EU") counts
+  (`departmentsForTeams`). Admins get all three. You upload only to your own departments.
+- **Approvers** = `canManageProfiles` (leaders + admins), any department, including their own requests. The
+  role is re-read from `staff`, not the JWT.
+- **Data updates** go to one of the targets in `lib/library/targets.ts` (Products, Price List, Master List,
+  Price Change Plans, FBA true dims, PPC daily cap, Sourcing products, Listing Score notes). Each has an
+  adapter in `lib/library/adapters/` (`plan` → a row-level `ChangeSet` from `lib/library/changeset.ts`,
+  `apply`, `snapshot`). Adapters call the pages' own preview/import actions.
+- **Every page's Excel import now ends in the Library.** Its apply button opens `SubmitForApprovalDialog`
+  (`components/library/submit-for-approval.tsx`), which uploads the file and calls `submitLibraryRequest`;
+  approvers also get **Apply now** (same approve path, logged and backed up). The pages' apply actions
+  (`importProductPrices`, `importPriceList`, `applyMasterListSync`, `applyPlanSync`, `importSourcingRequests`,
+  non-dryRun `bulkUpdateTrueDims` / `bulkImportListingNotes`) call `requireLibraryApply()`
+  (`lib/library/guard.ts`) and refuse outside the Library (`errors.useLibrary`). `replaceSkus` / `addSkus` /
+  `updateScheduleSlots` stay ungated: they back the Add SKUs dialog and single-cell PPC edits. Master List
+  plain files and PPC store the detected SKUs / slot changes in `options` at submit, so approval doesn't re-run AI.
+- **Library context** (`lib/library/context.ts`, AsyncLocalStorage): while an adapter runs, `getSession()`
+  returns the actor as admin and `getMyPermissions()` grants everything, so the pages' gated actions work for an
+  approver without Edit access to that page. `purpose: "apply"` is what `requireLibraryApply()` checks.
+- **Approve** claims the row atomically (`pending` → `applying`), snapshots the page to
+  `backups/<id>/` (reverts to pending if the backup fails), applies, then sets `approved` or `failed`. The
+  reviewer's preview is a **live re-plan** against today's data, with a warning when it differs from the one
+  stored at submit.
+- **Backups**: the last `BACKUPS_KEPT` (3) approved/failed uploads per target keep their files; older ones are
+  removed from storage and get `files_pruned_at`. Denied/cancelled files go after 30 days (on overview load).
+  **Restore** re-applies a snapshot as a new `kind='restore'` request, approved at once and backed up itself.
+- **Documents** (PDF, Word, PowerPoint, Excel, CSV; 50 MB, data files 5 MB) need approval too. Approved ones go
+  into `library_documents` and show under **Resources** in `<PageHeader>` for their linked `page_path`
+  (`getPageResources`, which returns `[]` if the table is missing).
+- **Files** never pass through a server action: the browser uploads to a signed upload URL
+  (`startLibraryUpload`, path `uploads/<username>/…`), and downloads redirect to signed URLs via
+  `GET /api/library/files/<id>` (`?which=snapshot`, `?inline=1`) and `/api/library/documents/<id>`.
+- **Notifications**: `library_request` (to approvers), `library_approved` / `library_denied` (with reason) /
+  `library_failed` (to the submitter), linking to `/library?request=<id>`.
 
 ### Launch Checklist (`launch_products`, `launch_steps`)
 

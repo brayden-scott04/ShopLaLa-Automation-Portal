@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -633,6 +635,8 @@ export async function previewPriceListImport(formData: FormData): Promise<Result
 export async function importPriceList(
   formData: FormData
 ): Promise<Result<{ written: number; deleted: number; skipped: number }>> {
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
   const { session, error } = await requirePageAccess();
   if (error) return { data: null, error };
   const denied = await requireItemEdit("marketOps", "price-list");

@@ -15,11 +15,19 @@ export const NOTIFICATION_KINDS = [
   "task_deleted",
   "task_ping",
   "broadcast",
+  "library_request",
+  "library_approved",
+  "library_denied",
+  "library_failed",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
-/** "broadcast": a message from a leader/admin; source_id groups one send's rows together. */
-export type NotificationSource = "calendar_task" | "task" | "broadcast";
+/**
+ * "broadcast": a message from a leader/admin; source_id groups one send's rows together.
+ * "library": a Central Library request (source_id = library_requests.id). Its data.title is the
+ * document title, or "target:<key>" for a data page, translated when rendered.
+ */
+export type NotificationSource = "calendar_task" | "task" | "broadcast" | "library";
 
 /**
  * One changed field. Values are raw ("YYYY-MM-DD", "HH:MM" or "HH:MM-HH:MM" for a time range,

@@ -64,6 +64,7 @@ import {
 } from "@/lib/actions/ppc-acos-manual-topups";
 import { TemplateHint } from "@/components/download-template-button";
 import { analyzeScheduleImport, type DetectedSheet } from "@/lib/actions/ppc-ai-import";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
 import { useCanEdit } from "@/components/item-access";
 import {
   getAcosTopupConfig,
@@ -1893,10 +1894,13 @@ function AiImportDialog({
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [submitOpen, setSubmitOpen] = useState(false);
 
   function handleOpenChange(next: boolean) {
     if (!next) {
       setIsDragging(false);
+      setFile(null);
       setProposedCountries(null);
       setWarnings([]);
       setDetected(null);
@@ -1911,6 +1915,7 @@ function AiImportDialog({
     setWarnings([]);
     setProposedCountries(null);
     setDetected(null);
+    setFile(file);
     const formData = new FormData();
     formData.set("file", file);
     startTransition(async () => {
@@ -1925,20 +1930,12 @@ function AiImportDialog({
     });
   }
 
+  // Applying goes through the Central Library (approval, or Apply now for leaders/admins): the
+  // slot changes found here travel with the request, so the approval applies exactly these, and
+  // the whole schedule is backed up first.
   function handleApply() {
-    if (!proposedCountries || proposedCountries.length === 0) return;
-    startTransition(async () => {
-      for (const { countryCode, changes } of proposedCountries) {
-        if (changes.length === 0) continue;
-        const { error } = await updateScheduleSlots(countryCode, changes);
-        if (error) {
-          setError(`${countryCode}: ${error}`);
-          return;
-        }
-      }
-      onOpenChange(false);
-      onApplied(proposedCountries.map((c) => c.countryCode));
-    });
+    if (!proposedCountries || proposedCountries.length === 0 || !file) return;
+    setSubmitOpen(true);
   }
 
   const diffsByCountry = (proposedCountries ?? [])
@@ -2106,10 +2103,23 @@ function AiImportDialog({
             disabled={!proposedCountries || totalDiffRows === 0 || isPending}
             className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isPending ? "Applying…" : "Apply Changes"}
+            Submit for approval
           </button>
         </SheetFooter>
       </SheetContent>
+      <SubmitForApprovalDialog
+        open={submitOpen}
+        onOpenChange={setSubmitOpen}
+        target="ppc-daily-cap"
+        file={file}
+        options={proposedCountries ? { countries: proposedCountries } : undefined}
+        summary={`${totalDiffRows} slot change(s) across ${diffsByCountry.map((c) => c.countryCode).join(", ")}`}
+        onDone={(status) => {
+          const codes = (proposedCountries ?? []).map((c) => c.countryCode);
+          handleOpenChange(false);
+          if (status === "approved") onApplied(codes);
+        }}
+      />
     </Sheet>
 
     {showDetected && detected && (

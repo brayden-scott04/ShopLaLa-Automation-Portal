@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import * as XLSX from "xlsx";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getSession } from "@/lib/session";
@@ -729,6 +731,8 @@ export async function previewSourcingImport(formData: FormData): Promise<Result<
 export async function importSourcingRequests(
   formData: FormData
 ): Promise<Result<{ added: number; updated: number; deleted: number; skipped: number }>> {
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
   const { session, error } = await requirePageEdit();
   if (!session) return { data: null, error };
 

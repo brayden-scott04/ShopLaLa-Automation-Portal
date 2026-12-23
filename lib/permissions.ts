@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
+import { getLibraryContext } from "@/lib/library/context";
 import { createClient } from "@/lib/supabase/server";
 import {
   type AccessLevel,
@@ -79,7 +80,7 @@ function resolveAll(
  * them back to /login. Admin sessions skip the lookup, and admin accounts can't
  * be renamed from the portal.
  */
-export const getMyPermissions = cache(async (): Promise<{
+const getMyPermissionsCached = cache(async (): Promise<{
   role: Role;
   permissions: PermissionSet;
   editable: PermissionSet;
@@ -122,6 +123,17 @@ export const getMyPermissions = cache(async (): Promise<{
     accountExists: Boolean(data) || error?.code !== "PGRST116",
   };
 });
+
+/**
+ * Full access inside the Central Library's apply/preview context (lib/library/context.ts),
+ * checked before the per-request cache so an earlier lookup in the same request can't leak in.
+ */
+export async function getMyPermissions(): ReturnType<typeof getMyPermissionsCached> {
+  if (getLibraryContext()) {
+    return { role: "admin", permissions: { ...ALL_ITEM_IDS }, editable: { ...ALL_ITEM_IDS }, accountExists: true };
+  }
+  return getMyPermissionsCached();
+}
 
 /** The current person's level on one page. */
 export async function getItemAccess(section: Section, id: string): Promise<AccessLevel> {

@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -321,6 +323,8 @@ async function planPriceImport(formData: FormData): Promise<Result<PriceImportPr
  * exported from the page, SKUs removed from it are deleted; any other file never deletes.
  */
 export async function importProductPrices(formData: FormData): Promise<Result<{ written: number; deleted: number }>> {
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
   const { session, error } = await requirePageEdit();
   if (!session) return { data: null, error };
 

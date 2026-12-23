@@ -14,6 +14,9 @@ import {
   ListPlus,
   ListX,
   Megaphone,
+  Library,
+  FileCheck2,
+  FileX2,
   MessageSquare,
   UserMinus,
   type LucideIcon,
@@ -42,6 +45,10 @@ const ICONS: Record<NotificationKind, LucideIcon> = {
   task_deleted: ListX,
   task_ping: BellRing,
   broadcast: Megaphone,
+  library_request: Library,
+  library_approved: FileCheck2,
+  library_denied: FileX2,
+  library_failed: FileX2,
 };
 
 /** Broadcasts longer than this many characters start collapsed. */

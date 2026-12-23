@@ -17,6 +17,17 @@ import { TemplateHint } from "@/components/download-template-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { bulkImportListingNotes, type BulkNotesResult } from "@/lib/actions/listing-score";
 import { BULK_NOTE_COLUMNS } from "@/lib/listing-score";
+import { SubmitForApprovalDialog } from "@/components/library/submit-for-approval";
+
+/** The Library stores files, so a paste is turned into a one-sheet workbook first. */
+async function pasteToFile(text: string): Promise<File> {
+  const XLSX = await import("xlsx");
+  const wb = XLSX.read(text.trim(), { type: "string", raw: true });
+  const bytes = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+  return new File([bytes], "listing-notes-paste.xlsx", {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+}
 
 const EXAMPLE = "SKU\tVideos\tRelated videos\tExpected images\nWPCSet3A-B-0226US\t1\t1\t9";
 
@@ -36,6 +47,8 @@ export function BulkNotesDialog({
   const [result, setResult] = useState<BulkNotesResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [submitFile, setSubmitFile] = useState<File | null>(null);
+  const [submitted, setSubmitted] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function reset() {
@@ -43,10 +56,23 @@ export function BulkNotesDialog({
     setFile(null);
     setResult(null);
     setError(null);
+    setSubmitted(null);
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  /** A preview first (dryRun), then the same input again to apply it. */
+  /** Applying goes through the Central Library: approval (or Apply now for leaders), logged and backed up. */
+  function submitToLibrary() {
+    setError(null);
+    startTransition(async () => {
+      try {
+        setSubmitFile(mode === "file" ? file : await pasteToFile(text));
+      } catch {
+        setError("Couldn't read the pasted rows");
+      }
+    });
+  }
+
+  /** The preview (dryRun). Applying it goes through the Central Library. */
   function run(apply: boolean) {
     const form = new FormData();
     if (mode === "file") {
@@ -91,10 +117,15 @@ export function BulkNotesDialog({
         <DialogBody className="space-y-3">
           {result ? (
             <div className="space-y-3">
-              {previewing ? (
+              {previewing && !submitted ? (
                 <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
                   Will update <b>{result.updated}</b> SKU{result.updated === 1 ? "" : "s"} ({result.columns.join(", ")}).{" "}
                   {result.unchanged} already match and stay as they are. Nothing is saved until you apply.
+                </div>
+              ) : submitted ? (
+                <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                  <span>{submitted}</span>
                 </div>
               ) : (
                 <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
@@ -105,7 +136,7 @@ export function BulkNotesDialog({
                   </span>
                 </div>
               )}
-              {result.invalid.length > 0 && (
+              {!submitted && result.invalid.length > 0 && (
                 <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs">
                   <p className="mb-1 font-medium text-red-700 dark:text-red-400">
                     {result.invalid.length} row{result.invalid.length === 1 ? "" : "s"} {previewing ? "will be" : ""} skipped
@@ -118,7 +149,7 @@ export function BulkNotesDialog({
                   </ul>
                 </div>
               )}
-              {result.unknownSkus.length > 0 && (
+              {!submitted && result.unknownSkus.length > 0 && (
                 <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
                   <p className="mb-1 font-medium text-amber-700 dark:text-amber-400">
                     {result.unknownSkus.length} SKU{result.unknownSkus.length === 1 ? "" : "s"} not tracked by Listing Score
@@ -172,16 +203,16 @@ export function BulkNotesDialog({
         </DialogBody>
 
         <DialogFooter>
-          {previewing ? (
+          {previewing && !submitted ? (
             <>
               <Button variant="ghost" size="sm" onClick={() => setResult(null)} disabled={pending}>
                 Back
               </Button>
-              <Button size="sm" onClick={() => run(true)} disabled={pending || result.updated === 0}>
-                <Upload /> {pending ? "Saving…" : result.updated === 0 ? "Nothing to change" : `Apply ${result.updated} change${result.updated === 1 ? "" : "s"}`}
+              <Button size="sm" onClick={submitToLibrary} disabled={pending || result.updated === 0}>
+                <Upload /> {result.updated === 0 ? "Nothing to change" : "Submit for approval"}
               </Button>
             </>
-          ) : result ? (
+          ) : result || submitted ? (
             <>
               <Button variant="ghost" size="sm" onClick={reset}>
                 Import more
@@ -198,6 +229,22 @@ export function BulkNotesDialog({
           )}
         </DialogFooter>
       </DialogContent>
+      <SubmitForApprovalDialog
+        open={submitFile !== null}
+        onOpenChange={(o) => !o && setSubmitFile(null)}
+        target="listing-notes"
+        file={submitFile}
+        summary={result ? `${result.updated} SKU(s) updated (${result.columns.join(", ")}), ${result.unchanged} unchanged` : undefined}
+        onDone={(status) => {
+          setSubmitFile(null);
+          setSubmitted(
+            status === "approved"
+              ? "Notes updated through the Central Library."
+              : "Submitted to the Central Library for approval. The notes change once a leader or admin approves it.",
+          );
+          if (status === "approved") onImported();
+        }}
+      />
     </Dialog>
   );
 }

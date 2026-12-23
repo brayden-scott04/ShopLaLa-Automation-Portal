@@ -1,5 +1,7 @@
 "use server";
 
+import { requireLibraryApply } from "@/lib/library/guard";
+
 import * as XLSX from "xlsx";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSession } from "@/lib/session";
@@ -401,7 +403,11 @@ export interface BulkDimsResult {
   skipped: { row: number; sku: string | null; reason: string }[];
   /** True when nothing was written: formData "dryRun" = "1". */
   dryRun: boolean;
+  /** Preview only: each SKU that would change, with its stored and new dimensions (Central Library diff). */
+  changes?: { sku: string; before: DimsValues | null; after: DimsValues }[];
 }
+
+type DimsValues = { length_in: number; width_in: number; height_in: number; weight_lb: number };
 
 /**
  * Excel/CSV upload of true dimensions. Expects a header row with a SKU column
@@ -550,7 +556,23 @@ export async function bulkUpdateTrueDims(
   });
   const result = { updated: changed.length, added, unchanged: rows.length - changed.length, skipped };
   const dryRun = formData.get("dryRun") === "1";
-  if (dryRun || changed.length === 0) return { data: { ...result, dryRun }, error: null };
+  if (dryRun || changed.length === 0) {
+    const pick = (d: Record<string, unknown>): DimsValues => ({
+      length_in: Number(d.length_in),
+      width_in: Number(d.width_in),
+      height_in: Number(d.height_in),
+      weight_lb: Number(d.weight_lb),
+    });
+    const changes = dryRun
+      ? changed.map((r) => {
+          const prior = storedBySku.get(r.sku as string);
+          return { sku: r.sku as string, before: prior ? pick(prior as unknown as Record<string, unknown>) : null, after: pick(r) };
+        })
+      : undefined;
+    return { data: { ...result, dryRun, changes }, error: null };
+  }
+  const viaLibrary = await requireLibraryApply();
+  if (viaLibrary) return { data: null, error: viaLibrary };
 
   const service = createServiceClient();
   for (let i = 0; i < changed.length; i += 500) {
@@ -595,4 +617,88 @@ export async function updateAlertStatus(
   if (dbError) return { data: null, error: dbError.message };
   if (!data) return { data: null, error: "Alert not found" };
   return { data: data as FeeAlert, error: null };
+}
+
+// ── Sync now ────────────────────────────────────────────────────────────────
+//
+// The daily sync is the Daily-Report container's POST /sync-fba-fees, called by
+// the n8n workflow "FBA Fee Tracker sync". That container is only reachable
+// from inside the VPS's n8n network, so "Sync now" goes through the same
+// workflow: its "Portal: Sync now" webhook (Header Auth, X-Portal-Secret =
+// N8N_WEBHOOK_SECRET, the secret Price Change Plans' "Update now" already uses)
+// answers at once and then runs the usual start → poll → Telegram chain. The
+// page learns the outcome from the fba_fee_sync_runs row that the run writes.
+
+/** Longer than the workflow's own 20-minute polling budget, so a slow run isn't called lost too early. */
+const SYNC_GIVE_UP_MS = 25 * 60_000;
+
+export async function startFbaFeeSync(): Promise<{ data: { startedAt: string } | null; error: string | null }> {
+  const { session, error } = await requirePageEdit();
+  if (error) return { data: null, error };
+
+  const webhookUrl = process.env.N8N_FBA_FEE_SYNC_WEBHOOK_URL;
+  const secret = process.env.N8N_WEBHOOK_SECRET;
+  if (!webhookUrl || !secret) {
+    const missing = [
+      !webhookUrl && "N8N_FBA_FEE_SYNC_WEBHOOK_URL",
+      !secret && "N8N_WEBHOOK_SECRET",
+    ].filter(Boolean);
+    return { data: null, error: `Not configured: missing ${missing.join(", ")}` };
+  }
+
+  // Nothing records that a run is in progress (only finished runs write a
+  // row), so the page itself stops a second click while one is pending.
+  const startedAt = new Date().toISOString();
+  let res: Response;
+  try {
+    res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Portal-Secret": secret },
+      body: JSON.stringify({ requested_by: session!.username, requested_at: startedAt }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (err) {
+    console.error("[fba-fee-sync] webhook call failed:", err);
+    return { data: null, error: err instanceof Error ? err.message : "Could not reach n8n" };
+  }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    console.error("[fba-fee-sync] webhook rejected:", res.status, detail);
+    return {
+      data: null,
+      error: res.status === 403 || res.status === 401
+        ? "n8n refused the request (check the webhook's X-Portal-Secret credential)"
+        : `n8n returned ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ""}`,
+    };
+  }
+
+  return { data: { startedAt }, error: null };
+}
+
+export type FbaFeeSyncResult = { state: "pending" } | { state: "lost" } | { state: "done"; run: SyncRun };
+
+/**
+ * Polled by the page after "Sync now": the first fba_fee_sync_runs row written
+ * after `startedAt`, or `pending` while the run is still going.
+ */
+export async function getFbaFeeSyncResult(
+  startedAt: string
+): Promise<{ data: FbaFeeSyncResult | null; error: string | null }> {
+  const { error } = await requireStaff();
+  if (error) return { data: null, error };
+  const since = new Date(startedAt);
+  if (Number.isNaN(since.getTime())) return { data: null, error: "Invalid start time" };
+
+  const client = await createClient();
+  const { data, error: dbError } = await client
+    .from("fba_fee_sync_runs")
+    .select(RUN_COLUMNS)
+    .gte("created_at", since.toISOString())
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (dbError) return { data: null, error: dbError.message };
+  if (data) return { data: { state: "done", run: data as SyncRun }, error: null };
+  if (Date.now() - since.getTime() > SYNC_GIVE_UP_MS) return { data: { state: "lost" }, error: null };
+  return { data: { state: "pending" }, error: null };
 }
