@@ -46,6 +46,7 @@ import { ExportButton } from "@/components/import-export/export-button";
 import { PlanSyncSheet } from "./plan-sync-sheet";
 import type { MarketplaceCode, SkuDetail, PricingResult } from "@/lib/amazon/sp-api";
 import { MARKETPLACES, marketplacesByRegion, formatMoney } from "@/lib/amazon/marketplaces";
+import { NEW_SALE_DAYS, createsNewSale, newSaleTargetProblem } from "@/lib/price-plan-sale";
 
 const inputClass =
   "w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -845,11 +846,15 @@ function NewPricePlanSheet({
   const incrementNum = Number(increment);
   const hasValidTarget = targetPrice.trim() !== "" && Number.isFinite(targetNum);
   const hasValidIncrement = increment.trim() !== "" && Number.isFinite(incrementNum) && incrementNum > 0;
+  const newSale = createsNewSale(priceType, detail);
+  const newSaleProblem = newSale && hasValidTarget ? newSaleTargetProblem(targetNum, detail!.ourPrice) : null;
+  const [confirmNewSale, setConfirmNewSale] = useState(false);
   const canCreate =
     currentPrice !== null &&
     hasValidTarget &&
     targetNum !== currentPrice &&
     hasValidIncrement &&
+    !newSaleProblem &&
     !isPending;
 
   const direction = currentPrice !== null && hasValidTarget ? (targetNum > currentPrice ? "increase" : "decrease") : null;
@@ -860,6 +865,7 @@ function NewPricePlanSheet({
 
   function handleCreate() {
     if (!selectedSku || currentPrice === null) return;
+    setConfirmNewSale(false);
     setCreateError(null);
     startTransition(async () => {
       const { error } = await createPricePlan({
@@ -1037,6 +1043,15 @@ function NewPricePlanSheet({
             </div>
           </div>
 
+          {newSale && selectedSku && !isPending && (
+            <NewSaleNotice
+              sku={selectedSku}
+              marketplace={marketplace}
+              ourPrice={detail!.ourPrice!}
+              problem={newSaleProblem}
+            />
+          )}
+
           {direction && steps !== null && (
             <p className="text-sm text-muted-foreground">
               This will {direction} the {priceLabel} from {formatPrice(currentPrice)} to {formatPrice(targetNum)} in steps
@@ -1047,12 +1062,96 @@ function NewPricePlanSheet({
         </div>
 
         <SheetFooter>
-          <Button onClick={handleCreate} disabled={!canCreate}>
+          <Button onClick={() => (newSale ? setConfirmNewSale(true) : handleCreate())} disabled={!canCreate}>
             {isPending ? "Creating…" : "Create Plan"}
           </Button>
         </SheetFooter>
       </SheetContent>
+
+      <AlertDialog open={confirmNewSale} onOpenChange={setConfirmNewSale}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Create a new sale?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {selectedSku} has no Sale Price on Amazon {marketplace} right now, so this plan will create one.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {detail && hasValidTarget && (
+            <NewSaleSummary
+              rows={[{ sku: selectedSku ?? "", ourPrice: detail.ourPrice!, target: targetNum }]}
+              marketplace={marketplace}
+            />
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleCreate}>Proceed</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
+  );
+}
+
+/** Inline heads-up under the SKU panel: this listing has no sale, so the plan will start one. */
+function NewSaleNotice({
+  sku,
+  marketplace,
+  ourPrice,
+  problem,
+}: {
+  sku: string;
+  marketplace: MarketplaceCode;
+  ourPrice: number;
+  problem: string | null;
+}) {
+  return (
+    <div
+      className={`rounded-md border px-3 py-2 text-sm ${
+        problem
+          ? "border-destructive/30 bg-destructive/10 text-destructive"
+          : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+      }`}
+    >
+      <p className="font-medium">No sale exists for {sku} on {marketplace} — a new sale will be created.</p>
+      <p className="mt-0.5">
+        The plan starts from Your Price ({formatPrice(ourPrice, marketplace)}). The sale is created when the first step
+        runs and lasts {NEW_SALE_DAYS} days from then. Your Price is not changed.
+      </p>
+      {problem && <p className="mt-1 font-medium">{problem}.</p>}
+    </div>
+  );
+}
+
+/** The "what will happen" list in the confirm dialog, one line per SKU that gets a new sale. */
+function NewSaleSummary({
+  rows,
+  marketplace,
+}: {
+  rows: { sku: string; ourPrice: number; target: number }[];
+  marketplace: MarketplaceCode;
+}) {
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+        {rows.map((r) => (
+          <div key={r.sku} className="flex items-center justify-between gap-3">
+            <span className="font-mono">{r.sku}</span>
+            <span className="text-muted-foreground">
+              Your Price {formatPrice(r.ourPrice, marketplace)} → sale stepping to{" "}
+              <span className="font-medium text-foreground">{formatPrice(r.target, marketplace)}</span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="text-muted-foreground">
+        Each sale starts when its plan&apos;s first step runs and lasts {NEW_SALE_DAYS} days. Your Price stays as it is.
+      </p>
+      {!MARKETPLACES[marketplace].live && (
+        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-muted-foreground">
+          {marketplace} is in testing — nothing is sent to Amazon.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -1167,12 +1266,27 @@ function NewBulkPricePlanSheet({
     return activePlans.some((p) => p.sku === sku && p.marketplace === marketplace && p.price_type === priceType);
   }
 
+  function newSaleProblemFor(sku: string): string | null {
+    const detail = pricingMap?.get(sku);
+    const t = Number(targets[sku]);
+    if (!createsNewSale(priceType, detail) || !(targets[sku] ?? "").trim() || !Number.isFinite(t)) return null;
+    return newSaleTargetProblem(t, detail!.ourPrice);
+  }
+
   const eligibleRows = rowSkus.filter((sku) => currentPriceFor(sku) !== null);
+  const newSaleRows = eligibleRows.filter((sku) => createsNewSale(priceType, pricingMap?.get(sku)));
   const allTargetsValid = eligibleRows.every((sku) => {
     const t = Number(targets[sku]);
     const current = currentPriceFor(sku);
-    return (targets[sku] ?? "").trim() !== "" && Number.isFinite(t) && current !== null && t !== current;
+    return (
+      (targets[sku] ?? "").trim() !== "" &&
+      Number.isFinite(t) &&
+      current !== null &&
+      t !== current &&
+      !newSaleProblemFor(sku)
+    );
   });
+  const [confirmNewSales, setConfirmNewSales] = useState(false);
   const allStepsValid = eligibleRows.every((sku) => {
     const s = Number(steps[sku]);
     return (steps[sku] ?? "").trim() !== "" && Number.isFinite(s) && s > 0;
@@ -1182,6 +1296,7 @@ function NewBulkPricePlanSheet({
 
   function handleCreate() {
     if (!canCreate) return;
+    setConfirmNewSales(false);
     setCreateError(null);
     startTransition(async () => {
       const payload = eligibleRows.map((sku) => ({
@@ -1393,6 +1508,14 @@ function NewBulkPricePlanSheet({
                 </div>
               )}
 
+              {newSaleRows.length > 0 && (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+                  {newSaleRows.length} SKU{newSaleRows.length === 1 ? " has" : "s have"} no sale on Amazon {marketplace}.
+                  A new sale will be created for {newSaleRows.length === 1 ? "it" : "each"}, lasting {NEW_SALE_DAYS} days
+                  from its first step.
+                </div>
+              )}
+
               <div className="space-y-2">
                 {rowSkus.map((sku) => {
                   const current = currentPriceFor(sku);
@@ -1405,6 +1528,8 @@ function NewBulkPricePlanSheet({
                   const stepVal = steps[sku] ?? "";
                   const stepNum = Number(stepVal);
                   const isStepValid = stepVal.trim() !== "" && Number.isFinite(stepNum) && stepNum > 0;
+                  const newSale = createsNewSale(priceType, detail);
+                  const newSaleProblem = newSaleProblemFor(sku);
 
                   return (
                     <div key={sku} className="rounded-md border border-border p-2.5">
@@ -1428,6 +1553,16 @@ function NewBulkPricePlanSheet({
                           {duplicate && (
                             <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
                               Replaces existing active {priceLabel} plan.
+                            </p>
+                          )}
+                          {newSale && (
+                            <p
+                              className={`mt-1 text-xs ${
+                                newSaleProblem ? "text-destructive" : "text-amber-700 dark:text-amber-400"
+                              }`}
+                            >
+                              No sale exists on Amazon — a new sale will be created, starting from Your Price.
+                              {newSaleProblem && ` ${newSaleProblem}.`}
                             </p>
                           )}
                           <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -1487,13 +1622,44 @@ function NewBulkPricePlanSheet({
             </Button>
           )}
           {phase === "review" && (
-            <Button onClick={handleCreate} disabled={!canCreate}>
+            <Button
+              onClick={() => (newSaleRows.length > 0 ? setConfirmNewSales(true) : handleCreate())}
+              disabled={!canCreate}
+            >
               {isPending ? "Creating…" : "Create Plans"}
             </Button>
           )}
           {phase === "results" && <Button onClick={finish}>Done</Button>}
         </SheetFooter>
       </SheetContent>
+
+      <AlertDialog open={confirmNewSales} onOpenChange={setConfirmNewSales}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Create {newSaleRows.length} new sale{newSaleRows.length === 1 ? "" : "s"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {newSaleRows.length === 1 ? "This SKU has" : "These SKUs have"} no Sale Price on Amazon {marketplace} right
+              now, so the plan{newSaleRows.length === 1 ? "" : "s"} will create one.
+              {eligibleRows.length > newSaleRows.length &&
+                ` The other ${eligibleRows.length - newSaleRows.length} SKU(s) already have a sale and just get it updated.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <NewSaleSummary
+            rows={newSaleRows.map((sku) => ({
+              sku,
+              ourPrice: pricingMap!.get(sku)!.ourPrice!,
+              target: Number(targets[sku]),
+            }))}
+            marketplace={marketplace}
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleCreate}>Proceed</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
   );
 }

@@ -6,6 +6,7 @@ import { getSession } from "@/lib/session";
 import { getMyPermissions, requireItemEdit } from "@/lib/permissions";
 import { isAllowed } from "@/lib/roles";
 import { getSkuDetail, getSkuPricing, type MarketplaceCode } from "@/lib/amazon/sp-api";
+import { createsNewSale, newSaleTargetProblem } from "@/lib/price-plan-sale";
 
 export type PriceType = "your_price" | "sale_price";
 
@@ -213,6 +214,10 @@ export async function createPricePlan(input: {
   if (targetPrice === startPrice) {
     return { data: null, error: "Target price must differ from current price" };
   }
+  if (createsNewSale(priceType, detail)) {
+    const problem = newSaleTargetProblem(targetPrice, detail.ourPrice);
+    if (problem) return { data: null, error: problem };
+  }
 
   const service = createServiceClient();
 
@@ -325,6 +330,13 @@ export async function createBulkPricePlans(input: {
     if (targetPrice === startPrice) {
       skipped.push({ sku, error: "Target price must differ from current price" });
       continue;
+    }
+    if (createsNewSale(priceType, detail)) {
+      const problem = newSaleTargetProblem(targetPrice, detail!.ourPrice);
+      if (problem) {
+        skipped.push({ sku, error: problem });
+        continue;
+      }
     }
 
     const existingId = activeIdBySku.get(sku);
