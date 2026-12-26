@@ -680,6 +680,28 @@ The portal writes only alert status (`updateBsrAlertStatus` in `lib/actions/tren
   applied 2026-10-24 with a backfill).
 - **`bsr_sync_runs`**: append-only run log, with `asins_failed` for per-ASIN call failures.
 
+### Top-Up Validation (`ppc_topup_validation`, `ppc_topup_validation_runs`)
+
+Backs `/market-ops/automations/top-up-validation`: an independent check on every **live** ACOS
+top-up in `ppc_acos_topup_log` / `ppc_acos_sb_topup_log`. **The portal only reads.** Every row is
+written by the sibling **`LaLaGreen-Validation-Bot`** repo (its own Docker service on the VPS,
+`validation-bot`, triggered by n8n at :05, :15, … and read-only against Amazon). DDL:
+`LaLaGreen-Validation-Bot/sql/topup_validation_migration.sql`, run by hand. RLS on with **no
+policies**; `getTopupValidations(from, to)` in `lib/actions/topup-validation.ts` reads with the
+service client after `getItemAccess("marketOps", "top-up-validation")`. Types/labels:
+`lib/topup-validation-constants.ts`.
+
+- One row per log row, unique on `(ad_product, log_id)`. Columns copy the log row, plus `status`
+  (`pass` | `warn` | `fail` | `pending`), `checks` jsonb (`applied` / `amount` / `oob` / `acos` /
+  `rules`, each `{status, detail}`), what Amazon's change history says (`amazon_previous` /
+  `amazon_new` / `amazon_changed_at`), and the bot's own ACOS (`validator_acos`).
+- **Went through, Amount and Out of budget come from Amazon's History API** (`POST /history`,
+  `BUDGET_AMOUNT` and `IN_BUDGET` events), not from campaign reads.
+- **ACOS** comes from the validator's own reports. Amazon's reports take 10+ minutes, so the
+  check shows `pending` until a report requested after the top-up has finished.
+- **Rules** uses the portal config as it is now, so a later edit can make an older row look wrong.
+- Rules for each check: the bot repo's `CLAUDE.md` and `rules.py`.
+
 ### Search Terms (`ads_search_terms`, `ads_targeted_terms`, `ads_search_term_sync_runs`)
 
 These back `/market-ops/automations/search-terms`: customer search terms that led to orders in
@@ -1170,7 +1192,7 @@ also feeds the dashboard's "Your access" grid, the Manage Users access editor, t
 |---|---|
 | Dashboard (`dashboard` / `/dashboard`) | Goal vs Performance\*, Profit Analytics |
 | Supply Chain (`supplyChain` / `/supply-chain`) | Partners, Sourcing\*, Launch Checklist, Orders\*, Shipments\*, Automations\* |
-| Market Ops (`marketOps` / `/market-ops`) | Products, Price List, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends, Search Terms (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
+| Market Ops (`marketOps` / `/market-ops`) | Products, Price List, Inventory\*, Advertisements\*, Master List, New Product Launch Workflow, and an **Automations & Tools** fold (`subgroup: "automations"`, routes `/market-ops/automations/<id>`; only the label was renamed on 2026-10-21, the key and URLs stayed): PPC Top Up, Top-Up Validation, Price Change Plans, Ads Bulk Generator, FBA Fee Tracker, Trends, Search Terms (Sponsored Brands Upload is retired: hidden by `SPONSORED_BRANDS_UPLOAD_ENABLED = false` in `lib/features.ts`, which drops it from `NAV_GROUPS` (so from the sidebar, dashboard, access editor and permission universe), 404s the page and refuses its `/api/tools/sponsored-brands-upload/*` routes. The code is kept. Ads Bulk Generator still uses its Library tables.) |
 | Visual (`visual` / `/visual`) | Listing Score\* |
 | Others (`others` / `/others`) | Calendar, Finance\*, Tasks, Company Inbox, Feedback |
 

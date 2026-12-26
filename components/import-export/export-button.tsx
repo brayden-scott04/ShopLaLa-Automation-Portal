@@ -32,9 +32,14 @@ export function ExportButton({
       href={`/api/exports/${kind}`}
       download
       title={t("importExport.exportTitle")}
-      className={cn(buttonClass ?? buttonVariants({ variant: "outline", size }), className)}
+      className={cn(
+        buttonClass ?? buttonVariants({ variant: "outline", size }),
+        "inline-flex items-center gap-1.5 whitespace-nowrap",
+        className,
+      )}
     >
-      <Download className="size-4" /> {label ?? t("importExport.export")}
+      <Download className="size-3.5 shrink-0" />
+      {label ?? t("importExport.export")}
     </a>
   );
 }

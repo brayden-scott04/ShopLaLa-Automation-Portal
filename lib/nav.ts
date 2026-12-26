@@ -19,6 +19,7 @@ import {
   CircleDollarSign,
   PackageSearch,
   Rocket,
+  ShieldCheck,
   Tag,
   Target,
   TextSearch,
@@ -273,6 +274,14 @@ export const searchTerms = defineNavItem({
   subgroup: "automations",
 });
 
+export const topUpValidation = defineNavItem({
+  name: "Top-Up Validation",
+  description: "Independent check of every live PPC ACOS top-up against Amazon: went through, right amount, out of budget, right ACOS band",
+  icon: ShieldCheck,
+  section: "marketOps",
+  subgroup: "automations",
+});
+
 // ── Visual ───────────────────────────────────────────────────────────────────
 export const listingScore = defineNavItem({
   name: "Listing Score",
@@ -346,6 +355,7 @@ export const NAV_GROUPS: NavGroup[] = [
       masterList,
       newProductLaunchWorkflow,
       ppcTopUp,
+      topUpValidation,
       priceChangePlans,
       // Retired: listed only while SPONSORED_BRANDS_UPLOAD_ENABLED is on (lib/features.ts).
       ...(SPONSORED_BRANDS_UPLOAD_ENABLED ? [bulkCampaignUpload] : []),

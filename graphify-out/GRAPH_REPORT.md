@@ -1,16 +1,16 @@
 # Graph Report - LaLaGreen-Automation-Portal  (2026-12-26)
 
 ## Corpus Check
-- 372 files · ~329,184 words
+- 377 files · ~331,697 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 3028 nodes · 10851 edges · 126 communities (98 shown, 28 thin omitted)
-- Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 42 edges (avg confidence: 0.55)
+- 3065 nodes · 10951 edges · 117 communities (93 shown, 24 thin omitted)
+- Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 43 edges (avg confidence: 0.55)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `7a7fae21`
+- Built from commit: `e9c181dc`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -120,7 +120,6 @@
 - chart.tsx
 - use-persisted-state.ts
 - LaLaGreen Automation Portal — Developer Guide
-- ppc-marketplace-time.ts
 - Auth System
 - ppc-top-up-chart.tsx
 - sourcing-template.ts
@@ -130,27 +129,19 @@
 - Navigation & Adding a Page
 - page.tsx
 - page.tsx
-- page.tsx
-- page.tsx
 - xlsx
 - signedFileUrl
-- Row
-- import-templates.ts
-- getMyLandingPath
-- page.tsx
-- page.tsx
-- page.tsx
 - format.ts
 
 ## God Nodes (most connected - your core abstractions)
-1. `cn()` - 318 edges
-2. `createServiceClient()` - 265 edges
+1. `cn()` - 322 edges
+2. `createServiceClient()` - 267 edges
 3. `useT()` - 190 edges
-4. `getSession()` - 183 edges
+4. `getSession()` - 185 edges
 5. `createClient()` - 105 edges
 6. `getT()` - 73 edges
 7. `requireItemEdit()` - 73 edges
-8. `Button()` - 69 edges
+8. `Button()` - 70 edges
 9. `useLocale()` - 60 edges
 10. `useCanEdit()` - 58 edges
 
@@ -169,19 +160,19 @@
 ## Import Cycles
 - None detected.
 
-## Communities (126 total, 28 thin omitted)
+## Communities (117 total, 24 thin omitted)
 
 ### Community 0 - "calendar.ts"
-Cohesion: 0.08
-Nodes (47): GET(), AccessRow(), accessSummary(), EMPTY_ACCESS, StaffMember, LEVEL_CLASS, AccessChange, AccessImportDeletion (+39 more)
+Cohesion: 0.09
+Nodes (38): GET(), AccessChange, AccessImportDeletion, AccessImportPreview, AccessImportUser, applyStaffAccessImport(), effective(), Plan (+30 more)
 
 ### Community 1 - "PPC Top-Up Automation"
-Cohesion: 0.20
-Nodes (19): AcosManualTopUp, AcosBandSettings, AcosScheduleRow, getAcosTopupConfig(), requirePageEdit(), requireStaff(), updateAcosBandSettings(), updateAcosTopupSchedule() (+11 more)
+Cohesion: 0.11
+Nodes (28): DOT_STYLE, isStale(), METRIC_LABEL, money(), pct(), PRESETS, relativeTime(), sgtDate() (+20 more)
 
 ### Community 2 - "Auth & Staff Management"
-Cohesion: 0.12
-Nodes (61): POST(), AccessResult, addCalendarMember(), addCalendarMembers(), assertAssigneesAllowed(), copyTaskToDates(), createTask(), deleteCalendar() (+53 more)
+Cohesion: 0.13
+Nodes (54): AccessResult, addCalendarMember(), addCalendarMembers(), assertAssigneesAllowed(), CalendarMember, copyTaskToDates(), createTask(), deleteCalendar() (+46 more)
 
 ### Community 3 - "Package Dependencies (package.json)"
 Cohesion: 0.04
@@ -196,36 +187,36 @@ Cohesion: 0.09
 Nodes (21): aliases, components, hooks, lib, ui, utils, iconLibrary, menuAccent (+13 more)
 
 ### Community 6 - "PPC Schedule AI Import"
-Cohesion: 0.10
-Nodes (21): GET(), MasterListSyncPreview, EXPORT_KINDS, ExportKind, NOT_AN_EXPORT, planDeletes(), SyncDeletion, SyncInfo (+13 more)
+Cohesion: 0.11
+Nodes (23): EXPORT_KINDS, ExportKind, NOT_AN_EXPORT, SyncDeletion, addExportMarker(), ExportMarker, Cell, ENTRIES (+15 more)
 
 ### Community 7 - "TypeScript Config"
 Cohesion: 0.10
 Nodes (19): compilerOptions, allowJs, esModuleInterop, incremental, isolatedModules, jsx, lib, module (+11 more)
 
 ### Community 8 - "product-block.tsx"
-Cohesion: 0.11
-Nodes (16): PlaceholderPage(), adsBulkGenerator, advertisements, BASE_PATHS, bulkCampaignUpload, defineNavItem(), finance, goalVsPerformance (+8 more)
+Cohesion: 0.05
+Nodes (32): DirectoryEntry, ChatPanel(), PageHeader(), PlaceholderPage(), adsBulkGenerator, advertisements, BASE_PATHS, bulkCampaignUpload (+24 more)
 
 ### Community 9 - "monday.com Dashboards — Comprehensive Reference"
-Cohesion: 0.13
-Nodes (16): AccessibleCalendar, CalendarMember, TaskInput, TaskUpdate, CalendarMemberRole, CalendarRole, FIXED_CALENDAR_COLORS, RepeatFreq (+8 more)
+Cohesion: 0.17
+Nodes (24): DayTasksDialog(), DayView(), layoutWeekRibbons(), MonthGrid(), RibbonCell, WEEKDAY_LABELS, Section(), TaskCard() (+16 more)
 
 ### Community 10 - "utils.ts"
-Cohesion: 0.08
-Nodes (48): WorkflowDiagram(), DeleteFileDialog(), StepEditDialog(), TeamEditDialog(), toForm(), UploadDialog(), EditStepButton(), FileList() (+40 more)
+Cohesion: 0.09
+Nodes (38): WorkflowDiagram(), DeleteFileDialog(), StepEditDialog(), TeamEditDialog(), toForm(), UploadDialog(), EditStepButton(), FileList() (+30 more)
 
 ### Community 11 - "Sponsored Brands Bulk XLSX Builder"
-Cohesion: 0.12
-Nodes (31): GET(), changeLine(), dayLabel(), NotificationText, timeText(), timeValue(), useNotificationText(), withBoldTitle() (+23 more)
+Cohesion: 0.17
+Nodes (16): changeLine(), dayLabel(), NotificationText, timeText(), timeValue(), useDayLabel(), useNotificationText(), withBoldTitle() (+8 more)
 
 ### Community 13 - "Root Layout"
-Cohesion: 0.14
-Nodes (24): BulkDimsResult, daysBefore(), DimsInput, DimsJson, DimsValues, FbaFeeOverview, FbaFeeSyncResult, FeeAlert (+16 more)
+Cohesion: 0.10
+Nodes (33): Row, BulkDimsResult, bulkUpdateTrueDims(), daysBefore(), DimsInput, DimsJson, DimsValues, FbaFeeOverview (+25 more)
 
 ### Community 14 - "Root Redirect Page"
-Cohesion: 0.12
-Nodes (27): Row, FeeSnapshot, TrueDims, Banded, dimensionalWeightOf(), disposalFromShipping(), DisposalResult, expectedDisposalFee() (+19 more)
+Cohesion: 0.11
+Nodes (33): buildRows(), dimsText(), FbaFeeTrackerView(), money(), pct(), relativeTime(), SkuDetail(), TierBadge() (+25 more)
 
 ### Community 15 - "ESLint Config"
 Cohesion: 0.40
@@ -233,179 +224,175 @@ Nodes (4): eslintConfig, I18N_ENFORCED, SHOWN, shownStrings
 
 ### Community 23 - "LaLaGreen Automation Portal — Developer Guide"
 Cohesion: 0.07
-Nodes (28): Ads Bulk Generator tables, Calendar recurrence (`/others/calendar`), Central Library (`library_requests`, `library_documents`, storage bucket `library`), Company Inbox blocklist (`mail_blocked_senders`), Database (Supabase), Excel upload templates ("Download template"), Export → edit → import ("Export" buttons), FBA Fee Tracker tables (+20 more)
+Nodes (29): Ads Bulk Generator tables, Calendar recurrence (`/others/calendar`), Central Library (`library_requests`, `library_documents`, storage bucket `library`), Company Inbox blocklist (`mail_blocked_senders`), Database (Supabase), Excel upload templates ("Download template"), Export → edit → import ("Export" buttons), FBA Fee Tracker tables (+21 more)
 
 ### Community 24 - "sp-api.ts"
 Cohesion: 0.09
-Nodes (53): AccountSelect(), DepartmentDialog(), KIND_LABELS, knownLocations(), LabelsDialog(), NodeDialog(), PeopleDialog(), PersonRow() (+45 more)
+Nodes (34): OrgChartPage(), DepartmentDialog(), KIND_LABELS, knownLocations(), LabelsDialog(), NodeDialog(), PeopleDialog(), TopDialog() (+26 more)
 
 ### Community 25 - "projects.ts"
-Cohesion: 0.08
-Nodes (29): SubmitInput, fbaTrueDimsAdapter, LIBRARY_ADAPTERS, listingNotesAdapter, CountryChanges, currentSchedule(), ppcDailyCapAdapter, priceChangePlansAdapter (+21 more)
+Cohesion: 0.09
+Nodes (30): GET(), previewSourcingImport(), fbaTrueDimsAdapter, LIBRARY_ADAPTERS, listingNotesAdapter, CountryChanges, currentSchedule(), ppcDailyCapAdapter (+22 more)
 
 ### Community 26 - "page.tsx"
 Cohesion: 0.07
-Nodes (81): BarLegend(), DayBar(), HourAxis(), Hours(), MinuteRange, UntimedBar(), wrapToDay(), ZoneSelect() (+73 more)
+Nodes (82): BarLegend(), DayBar(), HourAxis(), Hours(), MinuteRange, UntimedBar(), wrapToDay(), ZoneSelect() (+74 more)
 
 ### Community 27 - "README.md"
 Cohesion: 0.50
 Nodes (3): Deploy on Vercel, Getting Started, Learn More
 
 ### Community 29 - "client.ts"
-Cohesion: 0.10
-Nodes (35): DepartmentSection(), UploadPreset, RestoreDialog(), SubmitForApprovalProps, Kind, Step, UploadDialog(), UploadDialogInner() (+27 more)
+Cohesion: 0.09
+Nodes (38): DepartmentSection(), DocumentRow(), requestName(), RequestsSheet(), UploadPreset, PageResourcesButton(), RestoreDialog(), ReviewDialog() (+30 more)
 
 ### Community 41 - "build.ts"
-Cohesion: 0.12
-Nodes (41): GET(), GET(), LibraryPage(), LibraryView(), approveInternal(), approveLibraryRequest(), backupSource(), cancelLibraryRequest() (+33 more)
+Cohesion: 0.14
+Nodes (40): LoginPage(), LibraryPage(), LibraryView(), ReviewBody(), approveInternal(), approveLibraryRequest(), backupSource(), cancelLibraryRequest() (+32 more)
 
 ### Community 42 - "projects.ts"
-Cohesion: 0.12
-Nodes (20): IMAGE_KINDS, POST(), setQuoteStatus(), FILE_KINDS, isQuoteStatus(), isWorkbookName(), parseRefs(), QUOTE_FIELD_COLUMNS (+12 more)
+Cohesion: 0.14
+Nodes (18): IMAGE_KINDS, POST(), emptyQuoteFields(), FILE_KINDS, isQuoteStatus(), isWorkbookName(), parseRefs(), QUOTE_FIELD_COLUMNS (+10 more)
 
 ### Community 43 - "tabs.tsx"
-Cohesion: 0.08
-Nodes (59): BulkForm(), LaunchBulkDialog(), LaunchChecklist(), PhaseCard(), Props, StepEditor(), LaunchTab, average() (+51 more)
+Cohesion: 0.09
+Nodes (55): BulkForm(), LaunchChecklist(), PhaseCard(), Props, StepRow(), LaunchChecklistView(), average(), LaunchPerformance() (+47 more)
 
 ### Community 44 - "page-header.tsx"
-Cohesion: 0.10
-Nodes (32): addInto(), emptyTotals(), FeeBreakdown, FeeBreakdownFamily, FeeBreakdownType, FeeRow, getFeeBreakdown(), getProfitOverview() (+24 more)
+Cohesion: 0.07
+Nodes (59): FeeBreakdownBody(), money(), moneyIn(), ProfitAnalyticsPage(), RANGES, relativeTime(), SCOPE_CURRENCY, SCOPES (+51 more)
 
 ### Community 45 - "mail.ts"
-Cohesion: 0.09
-Nodes (36): GET(), STATUS, cachedRecentEnvelopes(), connectionErrorMessage(), dropPooled(), envelopeSenders(), findSentMailbox(), findTrashMailbox() (+28 more)
+Cohesion: 0.10
+Nodes (35): GET(), STATUS, cachedRecentEnvelopes(), connectionErrorMessage(), dropPooled(), envelopeSenders(), findSentMailbox(), findTrashMailbox() (+27 more)
 
 ### Community 46 - "buildVideoBulk.ts"
-Cohesion: 0.11
-Nodes (41): FactoryForm(), archiveSourcing(), clip(), deleteQuote(), deleteSourcingProduct(), deleteSupplier(), deleteUnusedPhotos(), fileNames() (+33 more)
+Cohesion: 0.10
+Nodes (48): FactoryForm(), archiveSourcing(), clip(), deleteQuote(), deleteSourcingProduct(), deleteSupplier(), deleteUnusedPhotos(), fileNames() (+40 more)
 
 ### Community 47 - "skeleton.tsx"
-Cohesion: 0.11
-Nodes (28): ExcelBody(), InfoRow(), ProductDetail(), compareKey(), comparisonGroups(), isHttpUrl(), isMissing(), MergeKey (+20 more)
+Cohesion: 0.07
+Nodes (46): FactoryDialog(), QuoteDialog(), QuoteForm(), WIDE_FIELDS, ExcelBody(), ExcelViewer(), Column, FactoryCard() (+38 more)
 
 ### Community 48 - "fba-fee-tracker.ts"
-Cohesion: 0.14
-Nodes (24): foldKey(), foldListeners, initials(), isActive(), memoryPins, NavGroupSection(), NavLeaf(), parseFolds() (+16 more)
+Cohesion: 0.09
+Nodes (36): parseCount(), parseList(), useNotifications(), usePoll(), useUnreadCount(), foldKey(), foldListeners, initials() (+28 more)
 
 ### Community 49 - "product-block.tsx"
-Cohesion: 0.12
-Nodes (38): RegionPicker(), RegionTag(), addRegionsTo(), addSkus(), addSkusGrouped(), applyMasterListSync(), ColumnDetectSchema, ColumnMapping (+30 more)
+Cohesion: 0.07
+Nodes (55): RegionPicker(), RegionTag(), addRegionsTo(), addSkus(), addSkusGrouped(), applyMasterListSync(), ColumnDetectSchema, ColumnMapping (+47 more)
 
 ### Community 50 - "fba-fee-calculator.ts"
-Cohesion: 0.15
-Nodes (24): ListingCard(), LengthBar(), ListingSheet(), Align, BulletRatio(), Count(), ListingTable(), Ratio() (+16 more)
+Cohesion: 0.14
+Nodes (29): imagesMissing(), Row, ListingCard(), LengthBar(), ListingSheet(), Align, BulletRatio(), Count() (+21 more)
 
 ### Community 51 - "server.ts"
 Cohesion: 0.13
-Nodes (23): IncomingCampaign, BrandCampaignInput, budgetFor(), buildBrandBulk(), COL, dedupeKeywords(), emptyRow(), MATCH_LABEL (+15 more)
+Nodes (24): IncomingCampaign, POST(), BrandCampaignInput, budgetFor(), buildBrandBulk(), COL, dedupeKeywords(), emptyRow() (+16 more)
 
 ### Community 52 - "permissions.ts"
-Cohesion: 0.09
-Nodes (34): GoalVsPerformanceLayout(), ProfitAnalyticsLayout(), AdvertisementsLayout(), AdsBulkGeneratorLayout(), FbaFeeTrackerLayout(), PpcTopUpLayout(), PriceChangePlansLayout(), SearchTermsLayout() (+26 more)
+Cohesion: 0.07
+Nodes (40): Home(), GoalVsPerformanceLayout(), ProfitAnalyticsLayout(), AdvertisementsLayout(), AdsBulkGeneratorLayout(), FbaFeeTrackerLayout(), PpcTopUpLayout(), PriceChangePlansLayout() (+32 more)
 
 ### Community 53 - "fba-fee-calculator.ts"
-Cohesion: 0.10
-Nodes (11): PriceListPage(), OrgChartPage(), ViewOnlyBadge(), PageHeader(), fbaFeeTracker, launchChecklist, partners, priceList (+3 more)
+Cohesion: 0.14
+Nodes (29): ManageAccessDialog(), formatDate(), Result, SearchResults(), toResult(), TaskFormDialog(), WEEKDAY_FULL, WEEKDAY_SHORT (+21 more)
 
 ### Community 54 - "getStaffDirectory"
-Cohesion: 0.10
-Nodes (61): DayTasksDialog(), DayView(), DeleteScopeDialog(), layoutWeekRibbons(), MonthGrid(), RibbonCell, WEEKDAY_LABELS, NameCalendarDialog() (+53 more)
+Cohesion: 0.15
+Nodes (28): CalendarSidebar(), DeleteScopeDialog(), NameCalendarDialog(), WeekView(), WEEKDAY_INITIALS, YearView(), CalendarPage(), isViewMode() (+20 more)
 
 ### Community 56 - "session.ts"
-Cohesion: 0.19
-Nodes (20): AMOUNT_HINTS, analyzeScheduleImport(), ColumnDetectSchema, ColumnMapping, COUNTRY_ALIASES, COUNTRY_HINTS, detectColumnBlocks(), detectColumnsWithAi() (+12 more)
+Cohesion: 0.15
+Nodes (22): GET(), GET(), POST(), BrandRow, IncomingCampaign, ResolveErr, resolveMarketplace(), ResolveOk (+14 more)
 
 ### Community 57 - "page.tsx"
 Cohesion: 0.20
-Nodes (20): ACCOUNT_NAMES, BlockedSendersDialog(), formatDay(), addBlockedSender(), checkAddress(), clipNote(), duplicateError(), listBlockedSenders() (+12 more)
+Nodes (19): addBlockedSender(), checkAddress(), clipNote(), duplicateError(), listBlockedSenders(), removeBlockedSender(), requireEdit(), requireView() (+11 more)
 
 ### Community 58 - "fba-fee-tracker-constants.ts"
-Cohesion: 0.23
-Nodes (16): isManualTopUpFuture(), PpcTopUpCharts(), cancelAcosManualTopUp(), createAcosManualTopUp(), listAcosManualTopUps(), requirePageEdit(), requireStaff(), getStaffId() (+8 more)
+Cohesion: 0.32
+Nodes (18): cleanText(), deleteOrgDepartment(), deleteOrgNode(), deleteOrgPerson(), moveOrgDepartment(), moveOrgNode(), personError(), requireEditor() (+10 more)
 
 ### Community 59 - "page-header.tsx"
-Cohesion: 0.08
-Nodes (39): FeeBreakdownBody(), money(), moneyIn(), ProfitAnalyticsPage(), RANGES, relativeTime(), SCOPE_CURRENCY, SCOPES (+31 more)
+Cohesion: 0.06
+Nodes (60): ActionResult, BrandLibraryItem, BrandLibrarySection(), Step, DimsDiff(), Filter, num(), readSyncStarted() (+52 more)
 
 ### Community 60 - "nav.ts"
-Cohesion: 0.17
-Nodes (15): POST(), LoginPage(), sendBroadcast(), bulkUpdateTrueDims(), ACTIVE_STAGES, importSourcingRequests(), planSourcingImport(), previewSourcingImport() (+7 more)
+Cohesion: 0.18
+Nodes (12): ChangePreview(), IssueLine(), RowLine(), Tab, Value(), formatNumber(), AdapterPlan, CellValue (+4 more)
 
 ### Community 61 - "marketplaces.ts"
-Cohesion: 0.13
-Nodes (26): addPriceListSku(), allRangeSkus(), CostRow, getPriceList(), importPriceList(), listSkuPricePlans(), loadStoredRanges(), MergedRange (+18 more)
+Cohesion: 0.14
+Nodes (25): addPriceListSku(), allRangeSkus(), CostRow, getPriceList(), getSkuPriceHistory(), importPriceList(), listSkuPricePlans(), loadStoredRanges() (+17 more)
 
 ### Community 62 - "page.tsx"
-Cohesion: 0.14
-Nodes (26): addProductPrice(), cleanDetails(), cleanPrice(), deleteProductPrice(), getPriceForSku(), importProductPrices(), listFactories(), listProductPrices() (+18 more)
+Cohesion: 0.11
+Nodes (36): addProductPrice(), cleanDetails(), cleanPrice(), deleteProductPrice(), getPriceForSku(), importProductPrices(), listFactories(), listProductPrices() (+28 more)
 
 ### Community 63 - "build.ts"
-Cohesion: 0.22
-Nodes (15): PricePlan, PriceType, amountOf(), applyPlanSync(), HEADERS, norm(), parsePlanSheet(), planSync() (+7 more)
+Cohesion: 0.14
+Nodes (26): applyManualStep(), cancelPricePlans(), createBulkPricePlans(), createPricePlan(), listPricePlans(), PriceType, requirePageEdit(), requirePlanAccess() (+18 more)
 
 ### Community 64 - "dashboard-access-grid.tsx"
-Cohesion: 0.13
-Nodes (22): DefaultPageCard(), AccessItem, DashboardAccessGrid(), Layout, layoutKey(), layoutListeners, memoryLayouts, parseLayout() (+14 more)
+Cohesion: 0.15
+Nodes (20): AccessItem, DashboardAccessGrid(), Layout, layoutKey(), layoutListeners, memoryLayouts, parseLayout(), readLayout() (+12 more)
 
 ### Community 65 - "marketplaces.ts"
-Cohesion: 0.16
-Nodes (21): ActionResult, BrandLibraryItem, Option, TYPE_LABEL, COUNTRIES, DeleteConfirm(), SyncNotice(), SubmitForApprovalDialog() (+13 more)
+Cohesion: 0.21
+Nodes (10): uploadToLibrary(), DocumentRow, Me, RequestRow, StartUploadInput, SubmitInput, AdapterOptions, LibraryDepartment (+2 more)
 
 ### Community 66 - "alert-change.tsx"
-Cohesion: 0.11
-Nodes (41): SCOPE_OPTIONS, WEEKDAY_FULL, WEEKDAY_SHORT, ChatPanel(), markdownComponents, Factory, PingButton(), PingCandidate (+33 more)
+Cohesion: 0.13
+Nodes (36): SCOPE_OPTIONS, ACCOUNT_NAMES, markdownComponents, Factory, TargetBanner(), View, SubmitForApprovalDialog(), PingCandidate (+28 more)
 
 ### Community 67 - "layout.tsx"
 Cohesion: 0.11
 Nodes (29): isoDaysAgo(), pct(), relativeTime(), Row, SearchTermsView(), SourcesTable(), toRow(), checkRange() (+21 more)
 
 ### Community 68 - "listing-score.ts"
-Cohesion: 0.17
-Nodes (28): createBrand(), createKeywordTheme(), createVideoAsset(), deleteBrand(), deleteKeywordTheme(), deleteKeywordThemes(), deletePreset(), deleteProduct() (+20 more)
+Cohesion: 0.25
+Nodes (21): createBrand(), createKeywordTheme(), createVideoAsset(), deleteBrand(), deleteKeywordTheme(), deleteKeywordThemes(), deletePreset(), deleteProduct() (+13 more)
 
 ### Community 69 - "staff-drilldown.tsx"
 Cohesion: 0.18
 Nodes (18): analyzeBulkPriceImport(), ColumnDetectSchema, ColumnMapping, detectColumnHeuristically(), detectColumnWithAi(), DetectedPriceImportSheet, detectTargetColumnHeuristically(), extractRowsFromSheet() (+10 more)
 
 ### Community 70 - "nav.tsx"
-Cohesion: 0.09
-Nodes (37): AlertRankCell(), AsinDetail(), buildRows(), CategoryRank, Delta(), Filter, KIND_SEVERITY, rankText() (+29 more)
-
-### Community 71 - "pricing-update.ts"
-Cohesion: 0.22
-Nodes (16): createGoal(), deleteGoal(), getGoalProgress(), GOAL_SCOPES, GoalProgress, isValidDate(), listGoals(), MetricSumRow (+8 more)
+Cohesion: 0.16
+Nodes (20): Row, AsinBsrHistory, BsrAlert, BsrSnapshot, BsrSyncRun, daysBefore(), getAsinBsrHistory(), getTrendsOverview() (+12 more)
 
 ### Community 72 - "fba-fee-tracker-view.tsx"
-Cohesion: 0.13
-Nodes (24): PartnersView(), withField(), cleanShortName(), createPartner(), deletePartner(), friendlyError(), listPartners(), movePartner() (+16 more)
+Cohesion: 0.12
+Nodes (30): PartnerGrid(), PartnersView(), PicNames(), pricesHref(), Row, withField(), cleanShortName(), createPartner() (+22 more)
 
 ### Community 73 - "task-form-dialog.tsx"
-Cohesion: 0.15
-Nodes (21): buildRows(), DimsDiff(), dimsText(), FbaFeeTrackerView(), Filter, money(), num(), pct() (+13 more)
+Cohesion: 0.25
+Nodes (10): deleteWorkflowFile(), getWorkflow(), requireEditor(), requireViewer(), Result, saveWorkflowContent(), SECTION, WorkflowContent (+2 more)
 
 ### Community 74 - "page-header.tsx"
-Cohesion: 0.15
-Nodes (18): CompanyInboxPage(), FOLDER_OPTIONS, formatDate(), MAIL_ACTIONS, Notice, threadKey(), viewKey(), listMailAccounts() (+10 more)
+Cohesion: 0.13
+Nodes (20): BlockedSendersDialog(), formatDay(), CompanyInboxPage(), FOLDER_OPTIONS, formatDate(), MAIL_ACTIONS, Notice, threadKey() (+12 more)
 
 ### Community 75 - "session.ts"
-Cohesion: 0.15
-Nodes (27): applyStaffAccessImport(), changeOwnPassword(), createStaffMember(), deleteStaffMember(), DeletionEvent, getDefaultPageSettings(), getDeletionPreview(), landingChoices() (+19 more)
+Cohesion: 0.13
+Nodes (34): accessSummary(), EMPTY_ACCESS, ManageUsersPage(), StaffMember, DefaultPageCard(), SettingsPage(), TeamPage(), changeOwnPassword() (+26 more)
 
 ### Community 76 - "task-form-dialog.tsx"
-Cohesion: 0.07
-Nodes (50): blockIssues(), BlockSummary, buildCampaigns(), buildName(), Campaign, campaignCountForBlock(), distributeKeywords(), shuffle() (+42 more)
+Cohesion: 0.06
+Nodes (60): distributeKeywords(), GenerateForm(), padBrandAsins(), readDraft(), shuffle(), Block, BlockMode, newBlock() (+52 more)
 
 ### Community 77 - "page.tsx"
-Cohesion: 0.13
-Nodes (31): ActivePlan(), formatWhen(), parseMoney(), PlansMini(), PriceListDetail(), ProfitFigures(), ProfitTile(), RangeEditor() (+23 more)
+Cohesion: 0.11
+Nodes (36): ActivePlan(), formatWhen(), parseMoney(), PlansMini(), PriceListDetail(), ProfitFigures(), ProfitTile(), RangeEditor() (+28 more)
 
 ### Community 78 - "devDependencies"
-Cohesion: 0.13
-Nodes (31): distributeKeywords(), GenerateForm(), padBrandAsins(), readDraft(), shuffle(), AdsBulkGeneratorPage(), Step, Block (+23 more)
+Cohesion: 0.28
+Nodes (14): AdsBulkGeneratorPage(), createBrandLogo(), createStoreUrl(), deleteBrandLogo(), deletePdpPreset(), deleteStoreUrl(), listBrandLogos(), listPdpPresets() (+6 more)
 
 ### Community 79 - "price-change-plans.ts"
-Cohesion: 0.08
-Nodes (45): POST(), BrandRow, IncomingCampaign, ResolveErr, resolveMarketplace(), ResolveOk, budgetFor(), POST() (+37 more)
+Cohesion: 0.15
+Nodes (22): AD_GROUP_MEDIA, AD_MEDIA, AdsCountry, adsHeaders(), adsPost(), AdsProfile, CAMPAIGN_MEDIA, createSbAdGroup() (+14 more)
 
 ### Community 80 - "fba-fee-calculator.ts"
 Cohesion: 0.20
@@ -413,111 +400,107 @@ Nodes (11): Avatar(), AVATAR_COLORS, avatarColor(), formatThreadDate(), MessageB
 
 ### Community 81 - "restoreMailImpl"
 Cohesion: 0.10
-Nodes (35): fetchSkuDetail(), fetchSkuPricing(), requireStaff(), marketplace, MARKETPLACE_CODES, MARKETPLACE_IDS, Region, REGION_HOSTS (+27 more)
+Nodes (35): fetchSkuPricing(), requireStaff(), marketplace, MARKETPLACE_CODES, MARKETPLACE_IDS, Region, REGION_HOSTS, REGION_LABELS (+27 more)
 
 ### Community 82 - "package.json"
 Cohesion: 0.08
 Nodes (41): RFC-5322, blockTargetOf(), buildRawMessage(), cachedFetchMessages(), CRLF, dedupeAddresses(), encodeHeaderText(), extractText() (+33 more)
 
 ### Community 83 - "nav.tsx"
-Cohesion: 0.13
-Nodes (18): AlertActions(), AlertChange(), AlertHeading(), asImages(), asStrings(), BulletDiff(), imageId(), ImageRow() (+10 more)
+Cohesion: 0.08
+Nodes (33): AlertActions(), AlertChange(), AlertHeading(), asImages(), asStrings(), BulletDiff(), imageId(), ImageRow() (+25 more)
 
 ### Community 84 - "devDependencies"
-Cohesion: 0.31
-Nodes (12): NewPricePlanSheet(), applyManualStep(), cancelPricePlans(), createBulkPricePlans(), createPricePlan(), listPricePlans(), requirePageEdit(), requirePlanAccess() (+4 more)
+Cohesion: 0.25
+Nodes (10): BaseCampaignInput, budgetFor(), buildSponsoredBrandsBulk(), CampaignInput, dedupeKeywords(), emptyRow(), HEADER, SHEET_NAME (+2 more)
 
 ### Community 86 - "CalendarSummary"
 Cohesion: 0.06
-Nodes (85): SkillsOverviewPage(), useLibraryPendingCount(), PageGuideButton(), HistoryList(), LevelBadge(), NewBadge(), skillHref(), skillText() (+77 more)
+Nodes (86): DeleteEventTransfers(), LEVEL_CLASS, StaffAccessImportDialog(), EventLine(), RecentActivity(), TargetCard(), RestoreBody(), useLibraryPendingCount() (+78 more)
 
 ### Community 87 - "canManageProfiles"
 Cohesion: 0.35
 Nodes (10): ALLOWED_STYLE_PROPS, ALLOWED_TAGS, decodeEntities(), emailHtmlToText(), escapeHtml(), sanitizeAttrs(), sanitizeEmailHtml(), sanitizeStyle() (+2 more)
 
 ### Community 88 - "package.json"
-Cohesion: 0.08
-Nodes (37): daysRemaining(), EditPricePlanForm(), formatDate(), formatPrice(), HistoryTable(), MarketplaceOptions(), NewBulkPricePlanSheet(), NewSaleNotice() (+29 more)
+Cohesion: 0.07
+Nodes (43): daysRemaining(), EditPricePlanForm(), formatDate(), formatPrice(), HistoryTable(), MarketplaceOptions(), NewBulkPricePlanSheet(), NewPricePlanSheet() (+35 more)
 
 ### Community 89 - "session.ts"
-Cohesion: 0.20
-Nodes (12): ManageAccessDialog(), SettingsPage(), DirectoryEntry, JobRoleEditor(), TeamPage(), sendAiChatMessage(), getCurrentUser(), getStaffDirectory() (+4 more)
+Cohesion: 0.33
+Nodes (6): sendAiChatMessage(), ChatMessage, generateAssistantReply(), chatToolDefinitions, runChatTool(), SUBGROUP_LABELS
 
 ### Community 91 - "listing-table.tsx"
-Cohesion: 0.15
-Nodes (21): FeedbackPage(), FeedbackWidget(), listeners, readHidden(), subscribe(), writeHidden(), FeedbackRow, listFeedback() (+13 more)
+Cohesion: 0.13
+Nodes (28): FeedbackPage(), DATE_TIME, FeedbackList(), FeedbackRow(), StatusFilter, FIXED_PAGES, PAGES, usePageLabel() (+20 more)
 
 ### Community 92 - "shared.tsx"
-Cohesion: 0.22
-Nodes (8): ActivePlanRef, Flexibility, PriceChange, priceChanges(), PriceHistory, PriceHistoryPoint, VARIABLE_RATE, VARIABLE_RATES
+Cohesion: 0.14
+Nodes (13): ActivePlanRef, ExchangeRate, Flexibility, FLEXIBILITY_HELP, PriceChange, PriceHistoryPoint, PriceListData, VARIABLE_RATE (+5 more)
 
 ### Community 93 - "staff-drilldown.tsx"
 Cohesion: 0.11
-Nodes (27): AcknowledgedCell(), COLUMNS, formatDate(), formatDateTime(), isBoolean(), isScope(), isSortKey(), notesTooltip() (+19 more)
+Nodes (28): AcknowledgedCell(), COLUMNS, formatDate(), formatDateTime(), isBoolean(), isScope(), isSortKey(), notesTooltip() (+20 more)
 
 ### Community 94 - "import-templates.ts"
-Cohesion: 0.20
-Nodes (16): bulkImportListingNotes(), BulkNotesResult, getListingDetail(), getListingScoreOverview(), ListingNotesInput, NOTE_COLUMN_LABELS, NoteColumn, noteColumnFor() (+8 more)
+Cohesion: 0.13
+Nodes (23): bulkImportListingNotes(), BulkNotesResult, getListingScoreOverview(), ListingNotesInput, ListingScoreOverview, NOTE_COLUMN_LABELS, NoteColumn, noteColumnFor() (+15 more)
 
 ### Community 95 - "price-list-import.tsx"
-Cohesion: 0.18
-Nodes (15): GET(), workflowAccess(), GET(), sourcingAccess(), GET(), GET(), PortalLayout(), Sidebar() (+7 more)
+Cohesion: 0.27
+Nodes (8): workflowAccess(), GET(), POST(), sourcingAccess(), GET(), isValidScope(), WorkflowFile, canEditItem()
 
 ### Community 96 - "marketplaces.ts"
-Cohesion: 0.16
-Nodes (21): AcosScheduleCard(), LiveProjectionCard(), localZoneAbbr(), ManualSlotPicker(), nextUpcomingSlot(), PpcTopUpPage(), relativeDayLabel(), statusBadgeClass() (+13 more)
+Cohesion: 0.05
+Nodes (100): GET(), AcosScheduleCard(), isManualTopUpFuture(), LiveProjectionCard(), LocalSlot(), localZoneAbbr(), ManualSlotPicker(), MarketplaceClock() (+92 more)
 
 ### Community 97 - "partners.ts"
 Cohesion: 0.08
-Nodes (43): BrandLibrarySection(), SearchableSelect(), CalendarSidebar(), AssetsSection(), KeywordGarageSection(), useCanEdit(), BroadcastButton(), AddSkuDialog() (+35 more)
+Nodes (45): Option, SearchableSelect(), AssetsSection(), BrandsSection(), KeywordGarageSection(), SyncNotice(), useCanEdit(), AddPriceDialog() (+37 more)
 
 ### Community 98 - "trends-view.tsx"
-Cohesion: 0.15
-Nodes (21): FactoryDialog(), QuoteDialog(), QuoteForm(), WIDE_FIELDS, ExcelViewer(), Column, FactoryCard(), importedSpan() (+13 more)
+Cohesion: 0.60
+Nodes (3): GET(), GET(), signedFileUrl()
 
 ### Community 99 - "permissions.ts"
-Cohesion: 0.10
-Nodes (32): BANDS, compareRows(), Filter, imagesMissing(), ListingScoreView(), OPPORTUNITIES, Row, SORT_VALUE (+24 more)
+Cohesion: 0.09
+Nodes (20): BANDS, compareRows(), Filter, ListingScoreView(), OPPORTUNITIES, SORT_VALUE, ViewMode, LaunchBulkDialog() (+12 more)
 
 ### Community 100 - "task-form-dialog.tsx"
-Cohesion: 0.12
-Nodes (24): POST(), inter, metadata, RootLayout(), I18nProvider(), LOCALE_LABELS, LOCALE_TAGS, toLocale() (+16 more)
+Cohesion: 0.13
+Nodes (21): inter, metadata, RootLayout(), CORE_VALUES, CoreValue, CoreValues(), I18nProvider(), LOCALE_TAGS (+13 more)
 
 ### Community 101 - "chart.tsx"
-Cohesion: 0.15
-Nodes (13): DashboardPage(), CORE_VALUES, CoreValue, CoreValues(), BroadcastCandidate, useDayLabel(), PriorityChip(), UpcomingEvent (+5 more)
+Cohesion: 0.22
+Nodes (10): DashboardPage(), BroadcastButton(), BroadcastCandidate, UpcomingEvent, UpcomingTask, listTasks(), calendar, ppcTopUp (+2 more)
 
 ### Community 102 - "chart.tsx"
-Cohesion: 0.17
-Nodes (27): addTaskUpdate(), AssigneeDiff, AssigneeRow, assigneesFor(), createTrackedTask(), deleteTrackedTask(), editTaskUpdate(), insertUpdate() (+19 more)
+Cohesion: 0.18
+Nodes (25): addTaskUpdate(), AssigneeDiff, AssigneeRow, assigneesFor(), createTrackedTask(), deleteTrackedTask(), editTaskUpdate(), insertUpdate() (+17 more)
 
 ### Community 103 - "use-persisted-state.ts"
-Cohesion: 0.24
-Nodes (13): SourcingProductInput, SourcingRef, cellText(), ID_ALIASES, normalizeHeader(), parseLinkCell(), parsePriority(), parseSourcingMatrix() (+5 more)
+Cohesion: 0.17
+Nodes (18): ACTIVE_STAGES, planSourcingImport(), readImportSheet(), SourcingProductInput, SourcingRef, cellText(), ID_ALIASES, linkCells() (+10 more)
 
 ### Community 104 - "LaLaGreen Automation Portal — Developer Guide"
 Cohesion: 0.18
 Nodes (10): Architecture, Default page (`staff.default_page`), graphify, Internationalization (English / 中文), Key Conventions, Key File Reference, LaLaGreen Automation Portal — Developer Guide, Page Header Component (+2 more)
-
-### Community 105 - "ppc-marketplace-time.ts"
-Cohesion: 0.27
-Nodes (10): LocalSlot(), MarketplaceClock(), dayShiftLabel(), LocalSlotTime, MARKETPLACE_TIMEZONES, marketplaceTimeZone(), partsFormatter(), partsFormatters (+2 more)
 
 ### Community 106 - "Auth System"
 Cohesion: 0.22
 Nodes (9): Adding a new staff member, Amazon Advertising API (Sponsored Brands Upload → "Upload to Amazon"), Auth System, Environment variables, How it works, Login flow, Page access levels (view-only vs edit), Public routes (no auth required) (+1 more)
 
 ### Community 107 - "ppc-top-up-chart.tsx"
-Cohesion: 0.15
-Nodes (21): GET(), FlexibilityHint(), FLEXIBILITY_HELP, FLEXIBILITY_OPTIONS, cellText(), IMPORT_COLUMNS, ImportColumn, normalize() (+13 more)
+Cohesion: 0.20
+Nodes (17): MasterListSyncPreview, SyncInfo, FLEXIBILITY_OPTIONS, cellText(), ImportColumn, ImportField, normalize(), Parsed (+9 more)
 
 ### Community 108 - "sourcing-template.ts"
-Cohesion: 0.22
-Nodes (16): SOURCING_IMPORT_COLUMNS, ExportMarker, PriceListExport, addExampleSheet(), addInstructionsSheet(), buildSourcingTemplate(), EXAMPLE_ROWS, EXPORT_COLUMNS (+8 more)
+Cohesion: 0.25
+Nodes (14): GET(), SOURCING_IMPORT_COLUMNS, addExampleSheet(), addInstructionsSheet(), buildSourcingTemplate(), EXAMPLE_ROWS, EXPORT_COLUMNS, EXPORT_RULES (+6 more)
 
 ### Community 109 - "ppc-daily-cap.ts"
-Cohesion: 0.20
-Nodes (15): GET(), CountryConfig, fetchAllScheduleRows(), findIncompleteCountries(), getDailyCapConfig(), requirePageEdit(), requireStaff(), ScheduleRow (+7 more)
+Cohesion: 0.67
+Nodes (3): AccessibleCalendar, CalendarSummary, CalendarRole
 
 ### Community 110 - "package.json"
 Cohesion: 0.25
@@ -525,63 +508,51 @@ Nodes (19): compareProfileTasks(), NewTeamDialog(), PersonChip(), StaffProfileVi
 
 ### Community 111 - "sku-grouping.ts"
 Cohesion: 0.39
-Nodes (8): daysBefore(), formatDay(), Period, PERIODS, PriceHistoryPanel(), rangeLine(), getSkuPriceHistory(), pct()
+Nodes (7): daysBefore(), formatDay(), Period, PERIODS, PriceHistoryPanel(), rangeLine(), PriceHistory
 
 ### Community 112 - "Navigation & Adding a Page"
 Cohesion: 0.50
 Nodes (4): Adding a Layer-1 group, Adding a page to an existing group, Adding an API route, Navigation & Adding a Page
 
-### Community 113 - "page.tsx"
-Cohesion: 0.15
-Nodes (18): ALLOWED, DETAIL_HEADERS, DETAIL_KEYS, FactoryRef, MATERIALS, parseDetail(), parsePrice(), parsePriceMatrix() (+10 more)
-
 ### Community 114 - "page.tsx"
-Cohesion: 0.20
-Nodes (11): POST(), getLibraryContext(), LibraryContext, store, clearSessionCookie(), getSecretKey(), SessionPayload, signSession() (+3 more)
+Cohesion: 0.23
+Nodes (12): POST(), POST(), toLocale(), setLocaleCookie(), landingPathFor(), clearSessionCookie(), getSecretKey(), setSessionCookie() (+4 more)
 
 ### Community 115 - "page.tsx"
-Cohesion: 0.38
-Nodes (4): StaffDrilldown(), Tab, getStaffProfile(), listProfileTasks()
-
-### Community 116 - "page.tsx"
-Cohesion: 0.47
-Nodes (4): InsertionPlan, naturalCompare(), planInsertions(), skuPrefix()
+Cohesion: 0.13
+Nodes (23): GET(), SkillsOverviewPage(), PageGuideButton(), StaffDrilldown(), Tab, sendBroadcast(), countUnread(), getUnreadNotificationCount() (+15 more)
 
 ### Community 117 - "xlsx"
-Cohesion: 0.18
-Nodes (10): pasteToFile(), ReadSheet, exportRegions(), masterListAdapter, Mode, readWorkbook(), StoredSku, dataSheetNames() (+2 more)
+Cohesion: 0.40
+Nodes (5): SpreadsheetView(), pasteToFile(), ReadSheet, readWorkbook(), xlsx
 
 ### Community 118 - "signedFileUrl"
 Cohesion: 0.43
 Nodes (6): listeners, memory, readRaw(), subscribe(), usePersistedState(), writeRaw()
 
-### Community 120 - "import-templates.ts"
-Cohesion: 0.68
-Nodes (7): addExportMarker(), addExampleSheet(), addInstructionsSheet(), buildImportTemplate(), fill(), requiredLabel(), styleHeader()
-
 ### Community 128 - "format.ts"
-Cohesion: 0.08
-Nodes (51): DeleteEventTransfers(), ManageUsersPage(), LanguageCard(), PasswordField(), StaffAccessImportDialog(), DashboardLink(), EventLine(), FeedbackRow() (+43 more)
+Cohesion: 0.09
+Nodes (27): AccessRow(), PortalLayout(), LanguageCard(), PasswordField(), JobRoleEditor(), DashboardLink(), CategoryPill(), FeedbackWidget() (+19 more)
 
 ## Knowledge Gaps
-- **513 isolated node(s):** `StaffMember`, `EMPTY_ACCESS`, `SCOPE_CURRENCY`, `ActionResult`, `BrandLibraryItem` (+508 more)
+- **520 isolated node(s):** `StaffMember`, `EMPTY_ACCESS`, `SCOPE_CURRENCY`, `ActionResult`, `BrandLibraryItem` (+515 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **28 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `cn()` connect `partners.ts` to `calendar.ts`, `format.ts`, `Sponsored Brands Upload - Campaign Data`, `utils.ts`, `Sponsored Brands Bulk XLSX Builder`, `sp-api.ts`, `page.tsx`, `client.ts`, `build.ts`, `tabs.tsx`, `skeleton.tsx`, `fba-fee-tracker.ts`, `fba-fee-calculator.ts`, `getStaffDirectory`, `page.tsx`, `page-header.tsx`, `dashboard-access-grid.tsx`, `marketplaces.ts`, `alert-change.tsx`, `layout.tsx`, `nav.tsx`, `fba-fee-tracker-view.tsx`, `task-form-dialog.tsx`, `page-header.tsx`, `task-form-dialog.tsx`, `page.tsx`, `devDependencies`, `fba-fee-calculator.ts`, `nav.tsx`, `CalendarSummary`, `package.json`, `listing-table.tsx`, `staff-drilldown.tsx`, `price-list-import.tsx`, `trends-view.tsx`, `permissions.ts`, `chart.tsx`, `ppc-top-up-chart.tsx`, `package.json`, `sku-grouping.ts`?**
-  _High betweenness centrality (0.154) - this node is a cross-community bridge._
-- **Why does `createServiceClient()` connect `listing-score.ts` to `calendar.ts`, `format.ts`, `Auth & Staff Management`, `PPC Top-Up Automation`, `utils.ts`, `Sponsored Brands Bulk XLSX Builder`, `Root Layout`, `sp-api.ts`, `projects.ts`, `page.tsx`, `build.ts`, `projects.ts`, `tabs.tsx`, `mail.ts`, `buildVideoBulk.ts`, `product-block.tsx`, `getStaffDirectory`, `page.tsx`, `fba-fee-tracker-constants.ts`, `nav.ts`, `marketplaces.ts`, `page.tsx`, `build.ts`, `layout.tsx`, `nav.tsx`, `pricing-update.ts`, `fba-fee-tracker-view.tsx`, `session.ts`, `devDependencies`, `devDependencies`, `CalendarSummary`, `listing-table.tsx`, `import-templates.ts`, `price-list-import.tsx`, `chart.tsx`, `ppc-daily-cap.ts`, `package.json`, `page.tsx`?**
-  _High betweenness centrality (0.102) - this node is a cross-community bridge._
-- **Why does `getSession()` connect `Auth & Staff Management` to `calendar.ts`, `format.ts`, `PPC Top-Up Automation`, `PPC Schedule AI Import`, `utils.ts`, `Sponsored Brands Bulk XLSX Builder`, `Root Layout`, `sp-api.ts`, `page.tsx`, `build.ts`, `tabs.tsx`, `page-header.tsx`, `mail.ts`, `buildVideoBulk.ts`, `product-block.tsx`, `server.ts`, `permissions.ts`, `getStaffDirectory`, `session.ts`, `page.tsx`, `fba-fee-tracker-constants.ts`, `nav.ts`, `marketplaces.ts`, `page.tsx`, `build.ts`, `layout.tsx`, `listing-score.ts`, `staff-drilldown.tsx`, `nav.tsx`, `pricing-update.ts`, `fba-fee-tracker-view.tsx`, `page-header.tsx`, `session.ts`, `devDependencies`, `price-change-plans.ts`, `restoreMailImpl`, `package.json`, `devDependencies`, `CalendarSummary`, `session.ts`, `listing-table.tsx`, `import-templates.ts`, `price-list-import.tsx`, `chart.tsx`, `chart.tsx`, `ppc-top-up-chart.tsx`, `ppc-daily-cap.ts`, `package.json`, `page.tsx`, `page.tsx`, `getMyLandingPath`?**
-  _High betweenness centrality (0.066) - this node is a cross-community bridge._
+- **Why does `cn()` connect `partners.ts` to `format.ts`, `PPC Top-Up Automation`, `Sponsored Brands Upload - Campaign Data`, `product-block.tsx`, `monday.com Dashboards — Comprehensive Reference`, `utils.ts`, `Sponsored Brands Bulk XLSX Builder`, `Root Redirect Page`, `sp-api.ts`, `page.tsx`, `client.ts`, `build.ts`, `tabs.tsx`, `page-header.tsx`, `skeleton.tsx`, `fba-fee-tracker.ts`, `fba-fee-calculator.ts`, `fba-fee-calculator.ts`, `page-header.tsx`, `nav.ts`, `dashboard-access-grid.tsx`, `alert-change.tsx`, `layout.tsx`, `fba-fee-tracker-view.tsx`, `page-header.tsx`, `session.ts`, `task-form-dialog.tsx`, `page.tsx`, `fba-fee-calculator.ts`, `nav.tsx`, `CalendarSummary`, `package.json`, `listing-table.tsx`, `staff-drilldown.tsx`, `permissions.ts`, `chart.tsx`, `package.json`, `sku-grouping.ts`, `page.tsx`?**
+  _High betweenness centrality (0.145) - this node is a cross-community bridge._
+- **Why does `getSession()` connect `page.tsx` to `calendar.ts`, `format.ts`, `Auth & Staff Management`, `PPC Top-Up Automation`, `PPC Schedule AI Import`, `Root Layout`, `projects.ts`, `page.tsx`, `build.ts`, `tabs.tsx`, `page-header.tsx`, `mail.ts`, `buildVideoBulk.ts`, `product-block.tsx`, `server.ts`, `permissions.ts`, `fba-fee-calculator.ts`, `getStaffDirectory`, `session.ts`, `page.tsx`, `fba-fee-tracker-constants.ts`, `page-header.tsx`, `marketplaces.ts`, `page.tsx`, `build.ts`, `layout.tsx`, `listing-score.ts`, `staff-drilldown.tsx`, `nav.tsx`, `fba-fee-tracker-view.tsx`, `task-form-dialog.tsx`, `page-header.tsx`, `session.ts`, `devDependencies`, `restoreMailImpl`, `package.json`, `CalendarSummary`, `session.ts`, `listing-table.tsx`, `staff-drilldown.tsx`, `import-templates.ts`, `price-list-import.tsx`, `marketplaces.ts`, `trends-view.tsx`, `chart.tsx`, `chart.tsx`, `sourcing-template.ts`, `package.json`, `page.tsx`?**
+  _High betweenness centrality (0.079) - this node is a cross-community bridge._
+- **Why does `createServiceClient()` connect `listing-score.ts` to `calendar.ts`, `PPC Top-Up Automation`, `Auth & Staff Management`, `Sponsored Brands Bulk XLSX Builder`, `Root Layout`, `projects.ts`, `page.tsx`, `client.ts`, `build.ts`, `projects.ts`, `tabs.tsx`, `page-header.tsx`, `mail.ts`, `buildVideoBulk.ts`, `product-block.tsx`, `getStaffDirectory`, `page.tsx`, `fba-fee-tracker-constants.ts`, `marketplaces.ts`, `page.tsx`, `build.ts`, `layout.tsx`, `nav.tsx`, `fba-fee-tracker-view.tsx`, `task-form-dialog.tsx`, `session.ts`, `devDependencies`, `CalendarSummary`, `listing-table.tsx`, `staff-drilldown.tsx`, `import-templates.ts`, `price-list-import.tsx`, `marketplaces.ts`, `trends-view.tsx`, `chart.tsx`, `chart.tsx`, `use-persisted-state.ts`, `package.json`, `page.tsx`?**
+  _High betweenness centrality (0.068) - this node is a cross-community bridge._
 - **What connects `StaffMember`, `EMPTY_ACCESS`, `SCOPE_CURRENCY` to the rest of the system?**
-  _516 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _523 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `calendar.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.07727272727272727 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.08985200845665962 - nodes in this community are weakly interconnected._
+- **Should `PPC Top-Up Automation` be split into smaller, more focused modules?**
+  _Cohesion score 0.11397849462365592 - nodes in this community are weakly interconnected._
 - **Should `Auth & Staff Management` be split into smaller, more focused modules?**
-  _Cohesion score 0.1195134849286092 - nodes in this community are weakly interconnected._
-- **Should `Package Dependencies (package.json)` be split into smaller, more focused modules?**
-  _Cohesion score 0.041666666666666664 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.13131313131313133 - nodes in this community are weakly interconnected._

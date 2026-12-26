@@ -90,9 +90,9 @@ function formatPrice(amount: number | null, code: MarketplaceCode): string {
 const inputClass =
   "w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const primaryBtn =
-  "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
 const secondaryBtn =
-  "rounded-md border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-input bg-background px-3 text-sm font-medium shadow-xs transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50";
 
 type RegionFilter = "all" | SkuRegion | "none";
 
@@ -257,7 +257,7 @@ export default function MasterListPage() {
                   ? `${skus.length} SKU${skus.length === 1 ? "" : "s"} in the master list`
                   : `${inRegion.length} of ${skus.length} SKUs`}
             </CardDescription>
-            <CardAction className="flex gap-2">
+            <CardAction className="flex flex-wrap items-center justify-end gap-2">
               <ExportButton kind="master-list" buttonClass={secondaryBtn} />
               {canEdit && (
                 <>

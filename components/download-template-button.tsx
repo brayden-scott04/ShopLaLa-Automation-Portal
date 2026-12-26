@@ -28,9 +28,14 @@ export function DownloadTemplateButton({
     <a
       href={`/api/import-templates/${kind}${qs}`}
       download
-      className={cn(buttonClass ?? buttonVariants({ variant: "outline", size }), className)}
+      className={cn(
+        buttonClass ?? buttonVariants({ variant: "outline", size }),
+        "inline-flex items-center gap-1.5 whitespace-nowrap",
+        className,
+      )}
     >
-      <Download className="size-4" /> {label}
+      <Download className="size-3.5 shrink-0" />
+      {label}
     </a>
   );
 }
